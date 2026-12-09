@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emergy Diagrammer</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Emergy Diagrammer</div>
+  <input id="modelTitle" class="title-input" type="text" spellcheck="false" aria-label="Diagram title">
+  <div class="toolbar">
+    <button data-act="new" title="New diagram">New</button>
+    <button data-act="open" title="Open a saved diagram (.json)">Open</button>
+    <button data-act="save" title="Download this diagram as a .json file">Save</button>
+    <div class="menu">
+      <button class="menu-btn" title="Load an example">Examples ▾</button>
+      <div class="menu-list" id="exampleMenu"></div>
+    </div>
+    <div class="menu">
+      <button class="menu-btn">Export ▾</button>
+      <div class="menu-list">
+        <button data-act="export-svg">Diagram as SVG</button>
+        <button data-act="export-png">Diagram as PNG</button>
+        <button data-act="export-csv">Evaluation table as CSV</button>
+      </div>
+    </div>
+    <span class="sep"></span>
+    <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
+    <button data-act="redo" title="Redo (Ctrl+Y)">↷</button>
+    <button data-act="fit" title="Zoom to fit">Fit</button>
+    <span class="sep"></span>
+    <div class="seg" id="viewMode" role="group" aria-label="Values shown on pathways">
+      <button data-view="energy" title="(a) Energy flows">Energy</button>
+      <button data-view="emergy" title="(b) Emergy flows (empower)">Emergy</button>
+      <button data-view="transformity" title="(c) Transformities / UEVs">Transformity</button>
+      <button data-view="none" title="Diagram only">None</button>
+    </div>
+    <span class="sep"></span>
+    <button data-act="help" title="How to use">Help</button>
+  </div>
+  <input type="file" id="fileInput" accept=".json,application/json" hidden>
+</header>
+
+<main class="layout">
+  <aside class="palette" id="palette" aria-label="Symbols"></aside>
+
+  <section class="canvas-wrap" id="canvasWrap">
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
+      <defs id="defs"></defs>
+      <g id="viewport">
+        <g id="gridLayer"></g>
+        <g id="frameLayer"></g>
+        <g id="edgeLayer"></g>
+        <g id="nodeLayer"></g>
+        <g id="overlayLayer"></g>
+      </g>
+    </svg>
+    <div class="hint" id="hint"></div>
+    <div class="zoom-ind" id="zoomInd"></div>
+  </section>
+
+  <aside class="inspector" id="inspector" aria-label="Properties"></aside>
+</main>
+
+<section class="bottom" id="bottom">
+  <div class="tabs" role="tablist">
+    <button data-tab="evaluation" class="active">Evaluation table</button>
+    <button data-tab="pathways">Pathways</button>
+    <button data-tab="tracks">Tracks</button>
+    <button data-tab="notes">Notes</button>
+    <span class="warn-badge" id="warnBadge" hidden></span>
+    <button class="collapse" id="collapseBottom" title="Show or hide this panel">▾</button>
+  </div>
+  <div class="tab-body" id="tabBody"></div>
+</section>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true">
+    <div class="modal-head"><h2 id="modalTitle"></h2><button class="modal-x" data-act="close-modal" aria-label="Close">×</button></div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script src="js/symbols.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/uev_library.js"></script>
+<script src="js/examples.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
