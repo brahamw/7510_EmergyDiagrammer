@@ -4,7 +4,7 @@ A browser tool for drawing energy systems diagrams in H.T. Odum's Energy Systems
 evaluating them with emergy accounting. Written for ARCH 751 as a successor to EmSim
 (Valyi & Ortega 2004), from scratch. It needs no installation: students open a web page.
 
-**Open the app:** https://upenn.github.io/7510_EmergyDiagrammer/ (after GitHub Pages is turned on;
+**Open the app:** https://brahamw.github.io/7510_EmergyDiagrammer/ (after GitHub Pages is turned on;
 see below). You can also download the repository and double-click `index.html`; it works offline.
 
 ## What it does
