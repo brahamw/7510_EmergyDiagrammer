@@ -146,8 +146,8 @@
     { group: 'Components', type: 'consumer', w: 58, h: 62, label: 'Consumer' },
     { group: 'Components', type: 'consumer', w: 58, h: 62, label: 'People', filled: true },
     { group: 'Components', type: 'process', w: 100, h: 44, label: 'Process' },
-    { group: 'Components', type: 'interaction', w: 64, h: 30, label: '' , title: 'Interaction' },
-    { group: 'Components', type: 'switch', w: 44, h: 44, label: '', title: 'Switch' },
+    { group: 'Components', type: 'interaction', w: 64, h: 30, label: '' , title: 'Interaction', fn: 'multiplier' },
+    { group: 'Components', type: 'switch', w: 44, h: 44, label: '', title: 'Switch', fn: 'on-above' },
     { group: 'Components', type: 'transaction', w: 36, h: 22, label: '', title: 'Transaction' },
     { group: 'Components', type: 'sink', w: 34, h: 28, label: '', title: 'Heat sink' },
     { group: 'Frame', type: 'export', w: 40, h: 28, label: 'Output', title: 'Output (export)' },
@@ -155,6 +155,44 @@
     { group: 'Frame', type: 'boundary', shape: 'box', w: 520, h: 360, label: '', title: 'Boundary (box)' },
     { group: 'Frame', type: 'label', w: 120, h: 26, label: 'Text', title: 'Text label' }
   ];
+
+  /* Output functions for interactions and switches (Odum, Systems Ecology, 1983, ch. 8, Fig. 8-1).
+     A and B are the input arms: by Odum's convention B is the flow from the left that is
+     being worked on and A the controlling input from above. */
+  var FUNCTIONS = {
+    interaction: [
+      { key: 'multiplier', name: 'Multiplier  J = k·A·B', glyph: 'X', equation: 'k*A*B', params: 'k = 1',
+        note: 'Fig. 8-1e. Both inputs are required; output is proportional to their product and stops if either is zero.' },
+      { key: 'additive', name: 'Additive  J = A + B', glyph: '+', equation: 'A + B', params: '',
+        note: 'Fig. 8-1a. Flows of the same kind that can substitute for each other simply add.' },
+      { key: 'amplifier', name: 'Constant-gain amplifier  J = g·B', glyph: 'g', equation: 'g*B', params: 'g = 1',
+        note: 'Fig. 8-1c. Output in proportion to the control B; energy is drawn from A as needed.' },
+      { key: 'divisor', name: 'Divisor  J = k·B/A', glyph: '÷', equation: 'k*B/A', params: 'k = 1',
+        note: 'Fig. 8-1f. B is diluted by A (e.g. a substance dissolved in a volume of water).' },
+      { key: 'exponential', name: 'Exponential  J = B·e^(−k·A)', glyph: 'e', equation: 'B*exp(-k*A)', params: 'k = 1',
+        note: 'Fig. 8-1g. Exponential attenuation, e.g. light passing through turbid water.' },
+      { key: 'drag', name: 'Negative multiplier (drag)  J = k1·B·(1 − k2·A)', glyph: '−', equation: 'k1*B*(1 - k2*A)', params: 'k1 = 1\nk2 = 0.01',
+        note: 'Fig. 8-1h. A retards the flow of B (e.g. plants blocking a channel).' },
+      { key: 'quadratic', name: 'Quadratic  J = k·A²', glyph: 'X', equation: 'k*A^2', params: 'k = 1',
+        note: 'Fig. 8-1k. Self-interaction, e.g. crowding in a dense population.' },
+      { key: 'monod', name: 'Limiting factor  J = Vmax·A/(K + A)', glyph: 'L', equation: 'Vmax*A/(K + A)', params: 'Vmax = 1\nK = 1',
+        note: 'Figs. 8-10, 8-11. Michaelis–Menten / Monod hyperbola: output rises with A and levels off at Vmax; K is the value of A at half of Vmax.' },
+      { key: 'resistance', name: 'Two limiting factors  J = k·A·B/(A + B)', glyph: 'R', equation: 'k*A*B/(A + B)', params: 'k = 1',
+        note: 'Fig. 8-16. Resistance model: two factors each add conductivity to part of the pathway.' },
+      { key: 'custom', name: 'Custom equation', glyph: 'f', equation: '', params: '',
+        note: 'Write your own output equation using the input names and constants.' }
+    ],
+    switch: [
+      { key: 'on-above', name: 'On when control ≥ threshold  J = k·B if A ≥ T', glyph: '', equation: 'if(A >= T, k*B, 0)', params: 'k = 1\nT = 0',
+        note: 'Fig. 8-1i. The flow B passes (times k) while the control A is at or above the threshold T, otherwise it is off.' },
+      { key: 'on-below', name: 'On when control ≤ threshold  J = k·B if A ≤ T', glyph: '', equation: 'if(A <= T, k*B, 0)', params: 'k = 1\nT = 0',
+        note: 'The flow passes while the control A is at or below T (e.g. a heater on below a set temperature).' },
+      { key: 'fraction', name: 'On part of the time  J = f·B', glyph: '', equation: 'f*B', params: 'f = 0.5',
+        note: 'Steady-state average of a switch that is on a fraction f of the time.' },
+      { key: 'custom', name: 'Custom equation', glyph: '', equation: '', params: '',
+        note: 'Write your own condition with if(condition, value when true, value when false).' }
+    ]
+  };
 
   var TYPE_NAMES = { source: 'Source', storage: 'Storage', producer: 'Producer', consumer: 'Consumer', process: 'Process',
     interaction: 'Interaction', switch: 'Switch', transaction: 'Transaction', sink: 'Heat sink', export: 'Output (export)',
@@ -179,6 +217,6 @@
     return { x: n.x + ux * t, y: n.y + uy * t };
   }
 
-  root.EmergySymbols = { ICONS: ICONS, SHAPES: SHAPES, PALETTE: PALETTE, TYPE_NAMES: TYPE_NAMES,
+  root.EmergySymbols = { ICONS: ICONS, SHAPES: SHAPES, PALETTE: PALETTE, TYPE_NAMES: TYPE_NAMES, FUNCTIONS: FUNCTIONS,
                          boundaryPoint: boundaryPoint, esc: esc, INK: INK };
 })(typeof window !== 'undefined' ? window : this);

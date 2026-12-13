@@ -80,5 +80,65 @@ check('EYR = U/F', () => near(t.totals.EYR, U / 3e12, 'EYR'));
 check('ELR = (U-R)/R', () => { const R = 2.3456e12 + 0.2e12; near(t.totals.ELR, (U - R) / R, 'ELR'); });
 check('output transformity', () => near(t.exports[0].transformity, U / 1e9, 'Tr'));
 
+
+console.log('Expressions');
+const X = require('../js/expr.js');
+const evx = (src, vars) => X.evaluate(X.parse(src), n => vars[n]);
+check('precedence and powers', () => near(evx('2+3*4^2', {}), 50, 'v'));
+check('implicit multiplication', () => near(evx('2k(A+B)', { k: 3, A: 1, B: 2 }), 18, 'v'));
+check('Odum forms', () => {
+  near(evx('B*exp(-k*A)', { A: 2, B: 10, k: 0.5 }), 10 * Math.exp(-1), 'exp');
+  near(evx('k1*B*(1-k2*A)', { A: 2, B: 10, k1: 1, k2: 0.1 }), 8, 'drag');
+  near(evx('Vmax*C/(K+C)', { Vmax: 10, C: 5, K: 5 }), 5, 'monod');
+  near(evx('if(A>=T, k*B, 0)', { A: 3, T: 2, k: 2, B: 4 }), 8, 'switch on');
+  near(evx('if(A>=T, k*B, 0)', { A: 1, T: 2, k: 2, B: 4 }), 0, 'switch off');
+});
+check('helpful unknown-name message', () => {
+  try { evx('kAB', { k: 1, A: 1, B: 1 }); assert.fail('no error'); }
+  catch (e) { assert.ok(/k\*A\*B/.test(e.message), e.message); }
+});
+check('scientific notation', () => near(evx('3.6E12*2e-3', {}), 7.2e9, 'v'));
+
+console.log('Interaction and switch equations');
+const mk = () => ({
+  params: 'kg = 1',
+  nodes: [
+    { id: 'sun', type: 'source', amount: 1e6, uev: 1, category: 'R' },
+    { id: 'nut', type: 'source', amount: 50, uev: 1e9, unit: 'g', category: 'N' },
+    { id: 'x', type: 'interaction', equation: 'k*A*B', params: 'k = 4E-5' },
+    { id: 'q', type: 'storage', quantity: 5000, varName: 'Q' },
+    { id: 'sw', type: 'switch', equation: 'if(Q >= T, h*A, 0)', params: 'T = 4000; h = 1' },
+    { id: 'out', type: 'export' },
+    { id: 'hs', type: 'sink' }
+  ],
+  edges: [
+    { id: 'a', from: 'sun', to: 'x', var: 'A', energy: 1e6 },
+    { id: 'b', from: 'nut', to: 'x', var: 'B', energy: 50 },
+    { id: 'p', from: 'x', to: 'q', energy: '' },
+    { id: 'h', from: 'x', to: 'hs', energy: '' },
+    { id: 'r', from: 'q', to: 'sw', energy: 1500 },
+    { id: 'y', from: 'sw', to: 'out', energy: '' },
+    { id: 'z', from: 'q', to: 'hs', energy: '=0.25*2000' }
+  ]
+});
+let m = mk(), rr = E.compute(m);
+check('multiplier output J = k*A*B fills the blank output', () => near(rr.flows.edges.p, 2000, 'p'));
+check('heat sink stays blank', () => assert.ok(isNaN(rr.flows.edges.h)));
+check('formula pathway', () => near(rr.flows.edges.z, 500, 'z'));
+check('switch on (Q >= T) passes flow', () => near(rr.flows.edges.y, 1500, 'y'));
+check('interaction output carries both inputs\' emergy', () => near(rr.edges.p.empower, 1e6 + 5e10, 'p'));
+check('transformity of interaction output', () => near(rr.edges.p.transformity, (1e6 + 5e10) / 2000, 'tr'));
+check('no warnings for a complete model', () => assert.deepStrictEqual(rr.warnings, []));
+m.nodes[3].quantity = 3000; rr = E.compute(m);
+check('switch off (Q < T): zero flow, no emergy downstream', () => { near(rr.flows.edges.y, 0, 'y'); near(rr.nodes.out.empower, 0, 'out'); });
+m = mk(); m.edges[0].energy = ''; rr = E.compute(m);
+check('missing input is reported, not guessed', () => assert.ok(rr.warnings.some(w => /needs a value for A/.test(w)), rr.warnings.join('|')));
+m = mk(); m.edges[2].energy = 1000; rr = E.compute(m);
+check('entered flow that disagrees with the equation is flagged', () => assert.ok(rr.warnings.some(w => /equation gives J/.test(w)), rr.warnings.join('|')));
+m = mk(); m.nodes[2].equation = 'kAB'; rr = E.compute(m);
+check('equation typo is reported with a suggestion', () => assert.ok(rr.warnings.some(w => /did you mean k\*A\*B/.test(w)), rr.warnings.join('|')));
+m = mk(); delete m.edges[0].var; delete m.edges[1].var; rr = E.compute(m);
+check('default input names A, B in drawing order', () => near(rr.flows.edges.p, 2000, 'p'));
+
 console.log(failures ? `\n${failures} test(s) FAILED` : '\nAll tests passed');
 process.exit(failures ? 1 : 0);

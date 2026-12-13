@@ -9,7 +9,7 @@
 
   var Sym = window.EmergySymbols, Eng = window.EmergyEngine, LIB = window.UEVLibrary || { items: [], baseline: 1.2e25 };
   var EXAMPLES = window.EmergyExamples || [];
-  var esc = Sym.esc, fmt = Eng.fmt;
+  var esc = Sym.esc, fmt = Eng.fmt, Expr = window.EmergyExpr;
   var SVGNS = 'http://www.w3.org/2000/svg';
   var STORE_KEY = 'emergy-diagrammer-model-v1';
   var BASELINE = 1.20e25;
@@ -47,6 +47,18 @@
   function isFrame(n) { return n.type === 'boundary'; }
   function num(v) { if (v === '' || v == null) return NaN; var x = parseFloat(String(v).replace(/,/g, '')); return isFinite(x) ? x : NaN; }
   function perTime() { return '/' + (model.timeUnit || 'yr'); }
+  function hasEquationSlot(n) { return n && Eng.EQUATION_TYPES[n.type]; }
+  function showsArms(n) { return n && (n.type === 'interaction' || n.type === 'switch' || (hasEquationSlot(n) && n.equation && String(n.equation).trim())); }
+  function presetFor(n) {
+    var list = Sym.FUNCTIONS[n.type] || [];
+    for (var i = 0; i < list.length; i++) if (list[i].key === n.fn) return list[i];
+    return null;
+  }
+  function inputName(e) { return (results && results.flows && results.flows.inputNames[e.id]) || e.var || ''; }
+  function flowValue(e) {
+    var r = results && results.flows;
+    return r ? r.edges[e.id] : num(e.energy);
+  }
   function edgeUnit(e) {
     if (e.unit) return e.unit;
     var f = nodeById(e.from);
@@ -140,6 +152,11 @@
     var parts = [];
     var frame = isFrame(n);
     parts.push('<g class="node-body">' + shape + '</g>');
+    if (n.type === 'interaction') {
+      var pre = presetFor(n);
+      var glyph = n.glyph != null && n.glyph !== '' ? n.glyph : (pre ? pre.glyph : (n.equation ? 'f' : ''));
+      if (glyph) parts.push('<text class="glyph" x="' + (-n.w * 0.06) + '" y="' + (Math.min(n.h * 0.22, 6) + 1) + '" text-anchor="middle">' + esc(glyph) + '</text>');
+    }
     if (frame) {
       // invisible wide stroke so the frame can be picked without blocking the inside
       var hit = n.shape === 'house'
@@ -158,6 +175,10 @@
           parts.push(textBlock(n.label, 0, y, 'label', 12.5, 140));
           y += 15 * Math.max(1, String(n.label).split('\n').length);
         }
+      }
+      if (hasEquationSlot(n) && n.equation && String(n.equation).trim() && !n.hideEquation) {
+        parts.push('<text class="eqtext" x="0" y="' + y + '" text-anchor="middle">J = ' + esc(Expr.pretty(n.equation)) + '</text>');
+        y += 14;
       }
       nodeValueLines(n).forEach(function (l) {
         parts.push('<text class="' + l.c + '" x="0" y="' + y + '" text-anchor="middle">' + esc(l.t) + '</text>');
@@ -246,7 +267,7 @@
   function edgeValue(e) {
     var r = results && results.edges[e.id];
     if (viewMode === 'energy') {
-      var en = num(e.energy);
+      var en = flowValue(e);
       return isFinite(en) ? fmt(en) + (edgeUnit(e) !== 'J' ? ' ' + edgeUnit(e) : '') : '';
     }
     if (!r || !r.carries) return '';
@@ -287,6 +308,13 @@
         parts.push('<text class="elabel ' + vcls + '" x="' + (g.mid.x + nx * 10) + '" y="' + (g.mid.y + ny * 10 + 4) + '" text-anchor="middle">' + esc(val) + '</text>');
       }
       if (e.label) parts.push('<text class="ename" x="' + (g.mid.x - nx * 12) + '" y="' + (g.mid.y - ny * 12 + 4) + '" text-anchor="middle">' + esc(e.label) + '</text>');
+      if (showsArms(to)) {
+        var tx = g.p2.x - g.p0.x, ty = g.p2.y - g.p0.y;
+        if (g.ctrl) { tx = g.p2.x - g.ctrl.x; ty = g.p2.y - g.ctrl.y; }
+        var TL = Math.hypot(tx, ty) || 1;
+        var ax = g.p2.x - tx / TL * 16 + (-ty / TL) * 9, ay = g.p2.y - ty / TL * 16 + (tx / TL) * 9 + 4;
+        parts.push('<text class="arm" x="' + ax + '" y="' + ay + '" text-anchor="middle">' + esc(inputName(e)) + '</text>');
+      }
       if (selected) {
         parts.push('<circle class="bend" data-bend="' + e.id + '" cx="' + g.mid.x + '" cy="' + g.mid.y + '" r="5.5"><title>Drag to curve; double-click to straighten</title></circle>');
       }
@@ -387,6 +415,7 @@
     if (p.icon) n.icon = p.icon;
     if (p.filled) n.filled = true;
     if (p.shape) n.shape = p.shape;
+    if (p.fn) applyPreset(n, p.fn);
     if (p.type === 'source') {
       n.unit = 'J'; n.category = 'R'; n.amount = '';
       var pr = p.preset || {};
@@ -403,6 +432,16 @@
     sel = { nodes: [n.id], edge: null };
     update();
     return n;
+  }
+
+  function applyPreset(n, key) {
+    var list = Sym.FUNCTIONS[n.type] || [];
+    var pre = list.filter(function (x) { return x.key === key; })[0];
+    n.fn = key;
+    if (!pre) return;
+    if (key !== 'custom' || !n.equation) n.equation = pre.equation;
+    if (key !== 'custom' || !n.params) n.params = pre.params;
+    delete n.glyph;
   }
 
   function applyUEV(n, u) {
@@ -439,7 +478,7 @@
     if (to.type === 'source') { hint('Pathways cannot flow into a source. Draw them from the source outward.', 3500); return null; }
     if (from.type === 'export' || from.type === 'sink') { hint('Outputs and heat sinks end pathways; draw from another component.', 3500); return null; }
     checkpoint();
-    var e = { id: uid('e'), from: fromId, to: toId, kind: 'energy', energy: '' };
+    var e = { id: uid('e'), from: fromId, to: toId, kind: 'energy', energy: '', var: Eng.nextInputName(model, toId) };
     model.edges.push(e);
     sel = { nodes: [], edge: e.id };
     update();
@@ -694,6 +733,8 @@
       field('Time unit of flows', '<select data-mprop="timeUnit">' + ['yr', 'day', 'hr', 's', 'time'].map(function (u) {
         return '<option' + (model.timeUnit === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select>',
         'Flows are rates: J' + perTime() + ', kg' + perTime() + ', $' + perTime() + '. Emergy flows (empower) are in sej' + perTime() + '.') +
+      field('Constants for the whole diagram', '<textarea data-mprop="params" placeholder="e.g. k = 0.002&#10;T = 20">' + esc(model.params || '') + '</textarea>',
+        'Names you can use in any equation, one per line: name = value.') +
       '<h4>Baseline</h4><p class="small">UEVs in the library are relative to the <b>1.20E25 sej/yr</b> global emergy baseline (Brown et al. 2016). ' +
       'Convert values taken from older sources with the converter on each source.</p>' +
       '<h4>Getting started</h4><ol class="small" style="padding-left:18px;line-height:1.45">' +
@@ -727,6 +768,12 @@
       h += check('globalRenewable', n.globalRenewable, 'Co-product of the global renewable flows (sun, wind, rain, tide…). Only the largest of these is counted.');
     }
     if (n.type === 'consumer') h += check('filled', n.filled, 'Show as people (filled hexagon)');
+    if (hasEquationSlot(n)) h += equationSection(n);
+    if (n.type === 'storage') {
+      h += '<h4>Stock</h4><div class="row2">' + field('Quantity stored', inp('quantity', n.quantity, 'inputmode="decimal" placeholder="e.g. 5000"')) +
+        field('Name in equations', inp('varName', n.varName, 'placeholder="e.g. Q"')) + '</div>' +
+        '<div class="help" style="margin-top:-4px">Give the stock a name to use it in equations (e.g. a switch that opens when Q ≥ T).</div>';
+    }
     if (n.type === 'boundary') h += field('Shape', selectBox('shape', n.shape || 'box', [['house', 'House'], ['box', 'Box']]));
     if (n.type === 'export') h += field('Unit of the output flow', inp('unit', n.unit || 'J'));
     h += outputsSection(n);
@@ -734,6 +781,43 @@
     h += '<div id="nodeResults">' + nodeResultsHtml(n) + '</div>';
     h += '<div class="btnrow" style="margin-top:14px"><button data-act="duplicate">Duplicate</button><button data-act="delete" class="danger">Delete</button></div>';
     return h;
+  }
+
+  function equationSection(n) {
+    var primary = n.type === 'interaction' || n.type === 'switch';
+    var pre = presetFor(n);
+    var ins = model.edges.filter(function (e) { return e.to === n.id; });
+    var h = '';
+    if (primary) {
+      h += '<h4>Function</h4>' + field('Type', selectBox('fn', n.fn || 'custom', (Sym.FUNCTIONS[n.type] || []).map(function (f) { return [f.key, f.name]; })),
+        pre ? esc(pre.note) : '');
+    }
+    var body = field('Output equation  J =', inp('equation', n.equation, 'spellcheck="false" placeholder="e.g. k*A*B" class="mono"'),
+      'Use the input names below, constants, + − * / ^, min, max, exp, ln, sqrt, and if(condition, a, b).') +
+      field('Constants', '<textarea data-prop="params" spellcheck="false" class="mono" placeholder="k = 0.002&#10;T = 20" style="min-height:52px">' + esc(n.params || '') + '</textarea>', 'One per line: name = value.');
+    body += '<div class="field"><label>Inputs</label>';
+    if (!ins.length) body += '<div class="help">Draw pathways into this ' + esc(Sym.TYPE_NAMES[n.type].toLowerCase()) + '; each gets a name (A, B, …).</div>';
+    else body += '<table class="small arms">' + ins.map(function (e) {
+      var f = nodeById(e.from), v = flowValue(e);
+      return '<tr><td style="width:52px"><input data-edgeprop="var" data-eid="' + e.id + '" value="' + esc(inputName(e)) + '" class="mono"></td>' +
+        '<td>from ' + esc(f ? f.label || Sym.TYPE_NAMES[f.type] : '?') + '</td><td class="num">' + (isFinite(v) ? fmt(v) : '<span class="muted">no flow</span>') + '</td></tr>';
+    }).join('') + '</table>';
+    body += '</div>';
+    if (n.type === 'interaction') body += field('Symbol text', inp('glyph', n.glyph, 'placeholder="' + esc(pre ? pre.glyph : 'f') + '" style="width:70px"'), 'Shown inside the interaction symbol, as in Odum\'s Fig. 8-1.');
+    body += check('hideEquation', n.hideEquation, 'Hide the equation on the diagram');
+    body += '<div id="eqResult">' + eqResultHtml(n) + '</div>';
+    if (primary) return h + body;
+    return '<details' + (n.equation ? ' open' : '') + ' class="eq-details"><summary>Output equation (optional)</summary>' + body + '</details>';
+  }
+
+  function eqResultHtml(n) {
+    if (!n.equation || !String(n.equation).trim() || !results || !results.flows) return '';
+    var J = results.flows.nodes[n.id], errs = results.flows.nodeErrors[n.id];
+    if (errs && errs.length) return '<div class="eq-result bad">' + esc(errs.join('; ')) + '</div>';
+    var out = emergyOuts(n);
+    var unit = out.length ? edgeUnit(out[0]) : '';
+    return '<div class="eq-result">J = <b>' + fmt(J) + '</b> ' + esc(unit) + perTime() +
+      (out.length === 1 && String(out[0].energy == null ? '' : out[0].energy).trim() === '' ? ' <span class="muted">→ output pathway</span>' : '') + '</div>';
   }
 
   function emergyOuts(n) {
@@ -786,8 +870,14 @@
     var h = '<h2>Pathway</h2><p class="small">' + esc(a ? a.label || Sym.TYPE_NAMES[a.type] : '?') + ' → ' + esc(b ? b.label || Sym.TYPE_NAMES[b.type] : '?') + '</p>';
     h += field('Label', inp('label', e.label, 'placeholder="optional name"'));
     h += field('Kind', selectBox('kind', e.kind || 'energy', [['energy', 'Energy'], ['material', 'Material'], ['information', 'Information (dashed)'], ['money', 'Money (no emergy is tracked)']]));
-    h += '<div class="row2">' + field('Flow' + perTime(), inp('energy', e.energy, 'inputmode="decimal" placeholder="e.g. 1.2E10"')) +
+    var fv = flowValue(e), fromEq = a && a.equation && String(e.energy == null ? '' : e.energy).trim() === '' && isFinite(fv);
+    h += '<div class="row2">' + field('Flow' + perTime(), inp('energy', e.energy, 'placeholder="' + (fromEq ? esc(fmt(fv)) + ' (equation)' : 'e.g. 1.2E10 or =0.5*J') + '"')) +
          field('Unit', inp('unit', e.unit || '', 'placeholder="' + esc(edgeUnit(e)) + '"')) + '</div>';
+    h += '<div class="help" id="flowNote" style="margin:-4px 0 8px">' + flowNote(e) + '</div>';
+    if (showsArms(b) || hasEquationSlot(b)) {
+      h += field('Name as an input to ' + esc(b.label || Sym.TYPE_NAMES[b.type]), inp('var', e.var || inputName(e), 'class="mono" style="width:80px"'),
+        'Used in the equation of ' + esc(b.label || 'that component') + '. By Odum\'s convention B is the flow being worked on (from the left) and A the control (from above).');
+    }
     var outs = a ? emergyOuts(a) : [];
     if (a && outs.length > 1 && a.outputMode === 'custom') {
       h += field('Split group', inp('splitGroup', e.splitGroup, 'placeholder="blank = co-product"'), 'Pathways from ' + esc(a.label || 'this component') + ' with the same group split its emergy by energy.');
@@ -797,6 +887,18 @@
     h += '<div id="nodeResults">' + edgeResultsHtml(e) + '</div>';
     h += '<div class="btnrow" style="margin-top:14px"><button data-act="reverse">Reverse direction</button><button data-act="straighten">Straighten</button><button data-act="delete" class="danger">Delete</button></div>';
     return h;
+  }
+
+  function flowNote(e) {
+    var r = results && results.flows;
+    if (!r) return '';
+    var v = r.edges[e.id], err = r.edgeErrors[e.id];
+    if (err) return '<span class="danger">' + esc(err) + '</span>';
+    var raw = String(e.energy == null ? '' : e.energy).trim();
+    if (/^=/.test(raw)) return 'Formula gives <b>' + fmt(v) + '</b>. It can use J and the inputs and constants of the component it leaves.';
+    if (!raw && isFinite(v)) return 'Set by the equation of ' + esc((nodeById(e.from) || {}).label || 'the component it leaves') + ': <b>' + fmt(v) + '</b>.';
+    if (!raw) return 'A number, or a formula starting with = (e.g. =0.25*J).';
+    return '';
   }
 
   function edgeResultsHtml(e) {
@@ -810,6 +912,16 @@
   }
 
   function refreshInspectorResults() {
+    var eq = document.getElementById('eqResult');
+    if (eq && sel.nodes.length === 1) eq.innerHTML = eqResultHtml(nodeById(sel.nodes[0]));
+    var fn = document.getElementById('flowNote');
+    if (fn && sel.edge) fn.innerHTML = flowNote(edgeById(sel.edge));
+    document.querySelectorAll('#inspector table.arms td.num').forEach(function (td, i) {
+      var n = nodeById(sel.nodes[0]);
+      if (!n) return;
+      var ins = model.edges.filter(function (e) { return e.to === n.id; });
+      if (ins[i]) { var v = flowValue(ins[i]); td.innerHTML = isFinite(v) ? fmt(v) : '<span class="muted">no flow</span>'; }
+    });
     var box = document.getElementById('nodeResults');
     if (!box) return;
     if (sel.edge) box.innerHTML = edgeResultsHtml(edgeById(sel.edge));
@@ -819,7 +931,11 @@
   function onInspectorInput(evt) {
     var t = evt.target;
     if (t.dataset.mprop) { model[t.dataset.mprop] = t.value; update({ keepInspector: true }); return; }
-    if (t.dataset.edgeprop) { var ee = edgeById(t.dataset.eid); if (ee) ee[t.dataset.edgeprop] = t.value; update({ keepInspector: true }); return; }
+    if (t.dataset.edgeprop) {
+      var ee = edgeById(t.dataset.eid);
+      if (ee) ee[t.dataset.edgeprop] = t.dataset.edgeprop === 'var' ? t.value.replace(/[^A-Za-z0-9_]/g, '') : t.value;
+      update({ keepInspector: true }); return;
+    }
     var prop = t.dataset.prop;
     if (!prop) return;
     var obj = sel.edge ? edgeById(sel.edge) : nodeById(sel.nodes[0]);
@@ -828,6 +944,12 @@
     if (prop === 'w' || prop === 'h') { v = Math.max(8, num(v) || obj[prop]); }
     if (prop === 'label') v = String(v).replace(/\\n/g, '\n');
     if (prop === 'uev') { delete obj.uevItem; }
+    if (prop === 'fn') { applyPreset(obj, v); update(); return; }
+    if (prop === 'equation' && obj.fn && obj.fn !== 'custom') {
+      var pre = presetFor(obj);
+      if (pre && String(v).replace(/\s/g, '') !== pre.equation.replace(/\s/g, '')) { obj.fn = 'custom'; obj.glyph = obj.glyph || pre.glyph; }
+    }
+    if (prop === 'var') v = String(v).replace(/[^A-Za-z0-9_]/g, '');
     obj[prop] = v;
     var structural = (t.tagName === 'SELECT' || t.type === 'checkbox');
     update({ keepInspector: !structural });
@@ -905,7 +1027,9 @@
         br = m === 'split' ? 'split' : (m === 'coproduct' ? 'co-product' : (e.splitGroup ? 'split ' + e.splitGroup : 'co-product'));
       }
       h += '<tr class="clickable" data-select-edge="' + e.id + '"><td>' + esc(a ? a.label || Sym.TYPE_NAMES[a.type] : '?') + '</td><td>' + esc(b ? b.label || Sym.TYPE_NAMES[b.type] : '?') + '</td>' +
-        '<td>' + esc(e.kind || 'energy') + (b && b.type === 'sink' ? ' (heat)' : '') + '</td><td>' + br + '</td><td class="num">' + fmt(num(e.energy)) + '</td><td>' + esc(edgeUnit(e)) + '</td>' +
+        '<td>' + esc(e.kind || 'energy') + (b && b.type === 'sink' ? ' (heat)' : '') + '</td><td>' + br + '</td><td class="num">' + fmt(flowValue(e)) +
+        (/^\s*=/.test(String(e.energy || '')) ? ' <span class="muted small">(' + esc(String(e.energy).trim()) + ')</span>' : (a && a.equation && String(e.energy == null ? '' : e.energy).trim() === '' && isFinite(flowValue(e)) ? ' <span class="muted small">(J)</span>' : '')) +
+        '</td><td>' + esc(edgeUnit(e)) + '</td>' +
         '<td class="num">' + (r.carries ? fmt(r.empower) : '–') + '</td><td class="num">' + (r.carries && isFinite(r.transformity) ? fmt(r.transformity) + ' sej/' + esc(edgeUnit(e)) : '–') + '</td></tr>';
     });
     return h + '</tbody></table>';
@@ -1000,6 +1124,13 @@
       '<li>Emergy is found by <b>track summing</b> (Odum 1996, ch. 6): each source is followed along every pathway until it leaves the system or reaches a component it already passed through (feedback is not counted twice). Where co-products of one process meet again, only the largest contribution is counted. Money pathways and flows to heat sinks carry no emergy.</li>' +
       '<li>Mark sun, wind, rain and similar inputs as <b>global renewable co-products</b>: they are driven by the same planetary processes, so only the largest is counted.</li>' +
       '<li>Switch the view between <b>Energy</b>, <b>Emergy</b> and <b>Transformity</b> to see the three diagrams of Odum\'s Fig. 6.8 (a, b, c). The <b>Tracks</b> tab explains each value.</li></ul>' +
+      '<h3>Interactions, switches and equations</h3><ul>' +
+      '<li>Each pathway into an <b>interaction</b> or <b>switch</b> is an input arm with a name, shown on the diagram (A, B, …; rename them in the inspector). Its value is the flow on that pathway.</li>' +
+      '<li>Choose a function from Odum\'s <i>Systems Ecology</i> ch. 8 (multiplier k·A·B, divisor, exponential, limiting factor, threshold switch …) or write your own. Give the constants (k, T …) values. The result J becomes the flow on the output pathway if that is left blank, so its transformity follows.</li>' +
+      '<li>Any pathway flow can be a formula starting with <b>=</b>, e.g. <code>=0.25*J</code> for a share of the output, using the inputs, J and constants of the component it leaves.</li>' +
+      '<li>Storages can have a quantity and a name (e.g. Q) for use in equations, such as a switch <code>if(Q &gt;= T, k*A, 0)</code>. Constants for the whole diagram go in the Diagram panel.</li>' +
+      '<li>Syntax: + − * / ^, parentheses, comparisons &lt; &lt;= &gt; &gt;= == !=, and, or, not, min(), max(), exp(), ln(), log10(), sqrt(), abs(), pow(), if(condition, a, b). Write k*A*B (kAB is read as one name).</li>' +
+      '<li>In emergy accounting all inputs to an interaction are required, so the output carries the emergy of all of them. A switched-off (zero) flow carries no emergy.</li></ul>' +
       '<h3>Indices</h3><p class="small">R renewable, N local nonrenewable, F = M + S purchased, U = R + N + F. EYR = U/F, ELR = (N + F)/R, ESI = EYR/ELR, %R = R/U, EIR = F/(R + N) (Brown &amp; Ulgiati 2004).</p>' +
       '<h3>Files</h3><p class="small">Work is kept in this browser automatically. <b>Save</b> downloads a .json file you can submit or reopen with <b>Open</b>. <b>Export</b> makes an SVG or PNG of the diagram and a CSV of the evaluation table.</p>');
   }
@@ -1040,6 +1171,8 @@
       '.val{font-size:11px;font-weight:600;fill:#1f5fbf}.line{fill:none;stroke:#333;stroke-width:1.6}.k-information .line{stroke-dasharray:5 4}' +
       '.k-money .line{stroke:#2e7d32;stroke-dasharray:7 4}.to-sink .line{stroke:#555;stroke-width:1.1;stroke-dasharray:3 3}' +
       '.elabel{font-size:11.5px;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.v-energy{fill:#333}.v-emergy{fill:#1f5fbf;font-weight:600}' +
+      '.glyph{font-size:15px;font-weight:700;font-family:Georgia,serif}.eqtext{font-size:11px;font-style:italic;font-family:Georgia,serif;paint-order:stroke;stroke:#fff;stroke-width:3px}' +
+      '.arm{font-size:11.5px;font-weight:700;font-style:italic;fill:#7a3d00;font-family:Georgia,serif;paint-order:stroke;stroke:#fff;stroke-width:3px}' +
       '.v-transformity{fill:#8a3c9e;font-weight:600}.ename{font-size:11px;fill:#444;font-style:italic;paint-order:stroke;stroke:#fff;stroke-width:4px}.split-tag{font-size:10.5px;font-style:italic;fill:#555}';
     var out = '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.ceil(w) + '" height="' + Math.ceil(h) + '" viewBox="' + (x0 - pad) + ' ' + (y0 - pad) + ' ' + w + ' ' + h + '">' +
       '<style>' + css + '</style><defs>' + $('defs').innerHTML.replace(/<pattern[\s\S]*<\/pattern>/, '') + '</defs>' +

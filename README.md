@@ -25,6 +25,14 @@ see below). You can also download the repository and double-click `index.html`; 
      (Valyi & Ortega 2004);
   6. sun, wind, rain and other global renewable co-products are not added together (largest counts).
   Money pathways and flows to heat sinks carry no emergy.
+- **Interactions and switches**: each pathway into an interaction or switch is a named input arm
+  (A, B, … shown on the diagram). Students pick a function from Odum's *Systems Ecology* (1983)
+  ch. 8 – multiplier k·A·B, additive, constant-gain amplifier, divisor, exponential, drag, quadratic,
+  limiting factor (Monod), two-factor resistance model, threshold switches, or a switch on part of
+  the time – or write their own equation with named constants. The result J becomes the output
+  flow, so transformities follow. Any pathway flow may also be a formula (`=0.25*J`), and storages
+  can have a named quantity (e.g. `Q`) for use in equations such as `if(Q >= T, k*A, 0)`.
+  Equations are parsed by a small built-in language (`js/expr.js`); no JavaScript is evaluated.
 - **Read**: switch the pathway labels between *Energy*, *Emergy* and *Transformity* (the three panels
   of Odum's Fig. 6.8). The *Tracks* tab lists every track reaching a selected component, in the style
   of Odum's figure legends. The *Evaluation table* tab gives the standard emergy table (R, N, M, S,
@@ -50,11 +58,12 @@ node tests/test_engine.js
 | file | what it is |
 |---|---|
 | `index.html`, `css/style.css` | The page. |
-| `js/engine.js` | Track summing, evaluation table and indices. No browser dependencies; runs in Node for the tests. |
+| `js/engine.js` | Equation resolution, track summing, evaluation table and indices. No browser dependencies; runs in Node for the tests. |
+| `js/expr.js` | Expression parser for interaction, switch and pathway equations. |
 | `js/app.js` | Editor: canvas, palette, inspector, tables, files. |
 | `js/symbols.js` | Course symbol set (shapes and source icons) and the palette. |
 | `js/uev_library.js` | UEV library, generated from the course workbook. Do not edit by hand. |
-| `js/examples.js` | Built-in examples (Odum Fig. 6.8). |
+| `js/examples.js` | Built-in examples (Odum 1996 Fig. 6.8; an interaction and threshold switch). |
 | `tools/build_uev.py` | Rebuilds the UEV library: `python tools/build_uev.py path/to/751_24_X4_UEV_Master.xlsx` (needs `openpyxl`). |
 | `tests/test_engine.js` | Engine tests (Node 16+). |
 
@@ -66,6 +75,10 @@ node tests/test_engine.js
                "amount": 3.6e13, "unit": "J", "uev": 1, "category": "R", "globalRenewable": true } ],
   "edges": [ { "id": "e1", "from": "S", "to": "A", "kind": "energy", "energy": 3000, "splitGroup": "" } ] }
 ```
+
+Components may also have `equation` (output J, e.g. `"k*A*B"`), `params` (`"k = 4E-5"`) and,
+for storages, `quantity` and `varName`; pathways may have `var` (input name) and a formula flow
+(`"=0.5*J"`); the diagram may have `params` for shared constants.
 
 Node `outputMode` is `split` (default), `coproduct`, or `custom` (pathways with the same
 `splitGroup` split; pathways with none are co-products).
@@ -81,6 +94,7 @@ Dynamic simulation (storages over time from the same diagrams), as in EmSim.
 
 ## References
 
+- Odum, H.T. 1983. *Systems Ecology: An Introduction*. Wiley. Ch. 8, Intersections.
 - Odum, H.T. 1996. *Environmental Accounting: Emergy and Environmental Decision Making*. Wiley. Ch. 6.
 - Tennenbaum, S.E. 1988. *Network Energy Expenditures for Subsystem Production*. M.S. thesis, University of Florida.
 - Valyi, R. & Ortega, E. 2004. Emergy Simulator, an open source simulation platform dedicated to systems ecology and emergy studies. In *Advances in Energy Studies IV*, Campinas, pp. 349–360.

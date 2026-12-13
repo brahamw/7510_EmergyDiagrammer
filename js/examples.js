@@ -53,6 +53,39 @@
         ]
       }
     }
+    ,
+    {
+      key: 'interaction-switch',
+      title: 'Interaction and switch – production with a harvest threshold',
+      model: {
+        format: 'emergy-diagram', version: 1,
+        title: 'Interaction and switch',
+        notes: 'Illustrative numbers (per m2 per day). Sunlight (A) and nutrients (B) interact in a multiplier, J = k*A*B ' +
+               '(Odum, Systems Ecology, Fig. 8-1e), building a stock of biomass Q. A switch harvests the stock only while Q is ' +
+               'at or above the threshold T (Fig. 8-1i). Try changing the quantity of Q below 4000, or k, and watch the flows, ' +
+               'emergy and transformities change.',
+        timeUnit: 'day',
+        nodes: [
+          { id: 'bd', type: 'boundary', shape: 'box', x: 430, y: 260, w: 560, h: 300, label: '' },
+          { id: 'sun', type: 'source', icon: 'sun', x: 250, y: 40, w: 56, h: 56, label: 'Sun', amount: 1e6, unit: 'J', uev: 1, uevUnit: 'sej/J', uevRef: 'Odum, 1996', category: 'R', globalRenewable: true },
+          { id: 'nut', type: 'source', icon: 'generic', x: 70, y: 260, w: 56, h: 56, label: 'Nutrients', amount: 50, unit: 'g', uev: 2.797e10, uevUnit: 'sej/g', uevRef: 'Campbell & Ohrt, 2009 (phosphorus)', category: 'N' },
+          { id: 'x', type: 'interaction', x: 250, y: 260, w: 64, h: 30, label: '', fn: 'multiplier', equation: 'k*A*B', params: 'k = 4E-5' },
+          { id: 'q', type: 'storage', x: 420, y: 250, w: 64, h: 64, label: 'Biomass', quantity: 5000, varName: 'Q' },
+          { id: 'sw', type: 'switch', x: 580, y: 260, w: 44, h: 44, label: 'Harvest', fn: 'on-above', equation: 'if(Q >= T, h*A, 0)', params: 'T = 4000\nh = 1' },
+          { id: 'y', type: 'export', x: 770, y: 260, w: 40, h: 28, label: 'Yield' },
+          { id: 'hs', type: 'sink', x: 420, y: 440, w: 34, h: 28, label: '' }
+        ],
+        edges: [
+          { id: 'a', from: 'sun', to: 'x', kind: 'energy', energy: 1e6, var: 'A' },
+          { id: 'b', from: 'nut', to: 'x', kind: 'material', energy: 50, unit: 'g', var: 'B' },
+          { id: 'p', from: 'x', to: 'q', kind: 'energy', energy: '', var: 'A' },
+          { id: 'r', from: 'q', to: 'sw', kind: 'energy', energy: 1500, var: 'A' },
+          { id: 'o', from: 'sw', to: 'y', kind: 'energy', energy: '' },
+          { id: 'h1', from: 'x', to: 'hs', kind: 'energy', energy: '' },
+          { id: 'h2', from: 'q', to: 'hs', kind: 'energy', energy: '=2000 - 1500' }
+        ]
+      }
+    }
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = examples;
   else root.EmergyExamples = examples;
