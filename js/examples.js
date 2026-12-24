@@ -1,5 +1,5 @@
 /*
- * Built-in example diagrams. Copyright (c) 2026 brahamw. MIT License.
+ * Built-in example diagrams. Copyright (c) 2026 William W. Braham. MIT License.
  * Kept as JavaScript (not .json) so the app also works when index.html is
  * opened straight from disk.
  */

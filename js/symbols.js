@@ -1,6 +1,6 @@
 /*
  * Energy Systems Language symbols, following the ARCH 751 course symbol set
- * (EmergySymbols_26). Copyright (c) 2026 brahamw. MIT License.
+ * (EmergySymbols_26). Copyright (c) 2026 William W. Braham. MIT License.
  * Every function returns SVG markup for a symbol centred on (0, 0).
  */
 (function (root) {

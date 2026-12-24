@@ -1,6 +1,6 @@
 /*
  * Emergy Diagrammer - accounting engine
- * Copyright (c) 2026 brahamw. MIT License (see LICENSE).
+ * Copyright (c) 2026 William W. Braham. MIT License (see LICENSE).
  *
  * Steady-state emergy accounting by track summing (Odum 1996, ch. 6;
  * Tennenbaum 1988), with the co-product rule described by Valyi & Ortega

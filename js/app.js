@@ -1,6 +1,6 @@
 /*
  * Emergy Diagrammer - editor and user interface.
- * Copyright (c) 2026 brahamw. MIT License (see LICENSE).
+ * Copyright (c) 2026 William W. Braham. MIT License (see LICENSE).
  */
 (function () {
   'use strict';
