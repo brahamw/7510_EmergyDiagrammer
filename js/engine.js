@@ -118,7 +118,8 @@
 
   /** Source emergy (sej per time) = amount x UEV. */
   function sourceEmergy(node, outs, model) {
-    var amount = sourceAmount(model, node);
+    // a constant-force source supplies whatever its pathways draw; its amount is a force, not a flow
+    var amount = node.constantForce ? NaN : sourceAmount(model, node);
     if (isNaN(amount)) {
       // fall back on the energy of the pathways leaving the source
       amount = 0;
@@ -228,17 +229,21 @@
     var hasEq = function (n) { return n && EQUATION_TYPES[n.type] && n.equation && String(n.equation).trim(); };
 
     // constants for the whole diagram and storage quantities
-    var globals = Expr.parseParams(model.params || '', function () { return undefined; });
-    globals.errors.forEach(function (m) { warnings.push('Diagram constants – ' + m); });
-    var stocks = {};
+    var stocks = {}; // names of storages (quantity) and sources (amount)
     function quantityOf(n) { return Object.prototype.hasOwnProperty.call(levels, n.id) ? levels[n.id] : num(n.quantity); }
     nodes.forEach(function (n) {
       if (n.varName && String(n.varName).trim()) {
-        stocks[String(n.varName).trim()] = quantityOf(n);
+        stocks[String(n.varName).trim()] = n.type === 'source' ? (n.constantForce ? num(n.amount) : sourceAmount(model, n)) : quantityOf(n);
       }
     });
+    // a line such as R = J/(1 + k*Q) is a variable: it is worked out again whenever Q changes
+    var globals = Expr.parseParams(model.params || '', function (name) { return Object.prototype.hasOwnProperty.call(stocks, name) ? stocks[name] : undefined; });
+    globals.errors.forEach(function (m) { warnings.push('Diagram constants – ' + m); });
     var outerLookup = function (name) {
-      if (Object.prototype.hasOwnProperty.call(globals.values, name)) return globals.values[name];
+      if (Object.prototype.hasOwnProperty.call(globals.values, name)) {
+        if (isNaN(globals.values[name])) throw new Pending(name);
+        return globals.values[name];
+      }
       if (Object.prototype.hasOwnProperty.call(stocks, name)) {
         if (isNaN(stocks[name])) throw new Pending(name);
         return stocks[name];
@@ -283,10 +288,10 @@
     // a control line reads a value where it starts: a storage's quantity, or the J of a source, equation or split
     var reads = function (e) { var f = byId[e.from]; return e.kind === 'control' && f && (f.type === 'storage' || f.type === 'source' || f.type === 'junction' || hasEq(f)); };
     edges.forEach(function (e) {
-      if (reads(e)) { var q = byId[e.from].type === 'storage' ? quantityOf(byId[e.from]) : NaN; if (!isNaN(q)) flows[e.id] = q; return; }
+      if (reads(e)) { var f = byId[e.from], q = f.type === 'storage' ? quantityOf(f) : f.type === 'source' && f.constantForce ? num(f.amount) : NaN; if (!isNaN(q)) flows[e.id] = q; return; }
       var x = enteredFlow(model, e); if (!isNaN(x)) flows[e.id] = x;
     });
-    nodes.forEach(function (n) { if (n.type === 'source') { var x = sourceAmount(model, n); if (!isNaN(x)) nodeJ[n.id] = x; } });
+    nodes.forEach(function (n) { if (n.type === 'source' && !n.constantForce) { var x = sourceAmount(model, n); if (!isNaN(x)) nodeJ[n.id] = x; } });
     if (!SECONDS[model.timeUnit || 'yr'] && nodes.concat(edges).some(function (o) { return SECONDS[o.timeUnit]; }))
       warnings.push('Some flows have their own time unit, but the diagram uses the generic unit "time", so they were not converted. Choose s, hr, day or yr for the diagram.');
 
@@ -475,75 +480,92 @@
   }
 
   /**
-   * Quantities of all storages over time, by 4th-order Runge-Kutta.
-   * opts.duration and opts.dt are in model.timeUnit; dt defaults to duration/400.
-   * Returns { t:[], series:[{id,label,unit,values}], notes:[], dt } .
+   * All storages over time. opts: duration and dt in model.timeUnit (dt defaults to duration/400);
+   * method 'rk4' (4th-order Runge-Kutta, default) or 'euler' (Q + dQ/dt*dt, as in spreadsheet models).
+   * Returns { t:[], dt, notes:[], series: storages, variables: defined names that vary,
+   *           flows: pathways } where each item is {id, label, unit, values:[]}.
    */
   var MAX_STEPS = 5000;
   function simulate(model, opts) {
     opts = opts || {};
-    var duration = num(opts.duration), dt = num(opts.dt), notes = [];
+    var duration = num(opts.duration), dt = num(opts.dt), euler = opts.method === 'euler', notes = [];
     if (!(duration > 0)) duration = 100;
     if (!(dt > 0)) dt = duration / 400;
     if (duration / dt > MAX_STEPS) { dt = duration / MAX_STEPS; notes.push('The time step was raised to ' + fmtSig(dt) + ' to keep the run to ' + MAX_STEPS.toLocaleString('en-US') + ' steps.'); }
     var steps = Math.max(1, Math.round(duration / dt));
     dt = duration / steps;
     var stores = (model.nodes || []).filter(function (n) { return n.type === 'storage'; });
-    var warned = [];
     var start = {};
     stores.forEach(function (n) {
       var q = num(n.quantity);
       if (isNaN(q)) { q = 0; notes.push('"' + (n.label || 'Storage') + '" has no starting quantity, so it starts at 0.'); }
       start[n.id] = q;
     });
-    function rates(q, w) {
-      var out = {};
-      storageBalances(model, resolveFlows(model, w || [], { stocks: q }).edges).forEach(function (b) { out[b.id] = b.net; });
+    function state(q) {
+      var f = resolveFlows(model, [], { stocks: q }), out = { net: {}, flows: f.edges, globals: f.globals };
+      out.balances = storageBalances(model, f.edges);
+      out.balances.forEach(function (b) { out.net[b.id] = b.net; });
       return out;
     }
-    storageBalances(model, resolveFlows(model, warned, { stocks: start }).edges).forEach(function (b) {
+    state(start).balances.forEach(function (b) {
       if (b.unknown.length) notes.push('"' + b.label + '" has ' + b.unknown.length + ' pathway' + (b.unknown.length > 1 ? 's' : '') + ' without a flow (counted as zero).');
       if (b.otherUnits.length) notes.push('"' + b.label + '" is counted in ' + b.unit + '; pathways in ' + dedupe(b.otherUnits).join(', ') + ' are left out of its balance.');
     });
-    function run(h, count, keep) {
-      var q = Object.assign({}, start), hist = keep ? stores.map(function (n) { return [q[n.id]]; }) : null, empty = {};
+    /** rows[i] is the state at time i*h*every */
+    function run(h, count, every, full) {
+      var q = Object.assign({}, start), rows = [], empty = {};
       var shift = function (k, f) { var o = {}; stores.forEach(function (n) { o[n.id] = Math.max(0, q[n.id] + f * k[n.id]); }); return o; };
-      for (var i = 1; i <= count; i++) {
-        var k1 = rates(q), k2 = rates(shift(k1, h / 2)), k3 = rates(shift(k2, h / 2)), k4 = rates(shift(k3, h));
-        var next = {}, ok = true;
-        stores.forEach(function (n, j) {
-          var id = n.id, v = q[id] + h / 6 * (k1[id] + 2 * k2[id] + 2 * k3[id] + k4[id]);
+      for (var i = 0; i <= count; i++) {
+        var at = (i < count || full) ? state(q) : null;
+        if (i % every === 0) rows.push(full ? { q: q, flows: at.flows, globals: at.globals } : { q: q });
+        if (i === count) break;
+        var k1 = at.net, k2, k3, k4, next = {}, ok = true;
+        if (!euler) { k2 = state(shift(k1, h / 2)).net; k3 = state(shift(k2, h / 2)).net; k4 = state(shift(k3, h)).net; }
+        stores.forEach(function (n) {
+          var id = n.id, v = q[id] + (euler ? h * k1[id] : h / 6 * (k1[id] + 2 * k2[id] + 2 * k3[id] + k4[id]));
           if (!isFinite(v)) ok = false;
-          if (v < 0) { if (empty[id] === undefined && v < -1e-9 * Math.max(1, start[id])) empty[id] = i * h; v = 0; }
+          if (v < 0) { if (empty[id] === undefined && v < -1e-9 * Math.max(1, start[id])) empty[id] = (i + 1) * h; v = 0; }
           next[id] = v;
-          if (keep && ok) hist[j].push(v);
         });
-        if (!ok) return { failed: i * h, q: q, hist: hist, empty: empty, n: i };
+        if (!ok) return { failed: (i + 1) * h, rows: rows, empty: empty };
         q = next;
       }
-      return { q: q, hist: hist, empty: empty, n: count + 1 };
+      return { rows: rows, empty: empty };
     }
-    var main = run(dt, steps, true);
+    var main = run(dt, steps, 1, true);
     if (main.failed) notes.push('The quantities grew without limit and the run stopped at ' + fmtSig(main.failed) + '. Check the equations or use a smaller time step.');
     else if (stores.length && steps <= 1500) {
       // compare with half the step; a large difference means the step is too coarse
-      var fine = run(dt / 2, steps * 2, false);
-      var off = stores.some(function (n, j) {
-        var top = Math.max.apply(null, main.hist[j].map(Math.abs));
-        return !(Math.abs(fine.q[n.id] - main.q[n.id]) <= 0.01 * Math.max(top, 1e-300));
+      var fine = run(dt / 2, steps * 2, 2, false), off = 0;
+      stores.forEach(function (n) {
+        var top = 1e-300, d = 0;
+        main.rows.forEach(function (row, i) {
+          top = Math.max(top, Math.abs(row.q[n.id]));
+          d = fine.rows[i] ? Math.max(d, Math.abs(fine.rows[i].q[n.id] - row.q[n.id])) : Infinity;
+        });
+        off = Math.max(off, d / top);
       });
-      if (off) notes.push('Halving the time step changes the result by more than 1%. Use a smaller step.');
+      if (off > 0.01) notes.push('Halving the time step changes the result by ' + (isFinite(off) ? Math.round(off * 100) + '% of the peak' : 'a large amount') + '. Use a smaller step' + (euler ? ', or the Runge–Kutta method.' : '.'));
     }
     stores.forEach(function (n) {
       if (main.empty[n.id] !== undefined) notes.push('"' + (n.label || 'Storage') + '" ran empty at ' + fmtSig(main.empty[n.id]) + ' and is held at 0, though its outflow is still drawn. Make the outflow depend on the quantity, e.g. =k*Q.');
     });
-    var t = [];
-    for (var i = 0; i < main.n; i++) t.push(i * dt);
-    if (main.hist) main.hist.forEach(function (h) { h.length = Math.min(h.length, main.n); });
-    var len = main.hist && main.hist.length ? Math.min.apply(null, main.hist.map(function (h) { return h.length; })) : 0;
-    t.length = Math.min(t.length, len);
-    return { t: t, dt: dt, duration: duration, notes: dedupe(notes),
-             series: stores.map(function (n, j) { return { id: n.id, label: n.label || n.varName || 'Storage', unit: storageUnit(model, n), values: main.hist[j].slice(0, len) }; }) };
+    var byId = {};
+    (model.nodes || []).forEach(function (n) { byId[n.id] = n; });
+    var col = function (get) { return main.rows.map(get); };
+    var name = function (id) { var n = byId[id] || {}; return String(n.label || n.varName || n.type || '?').replace(/\n/g, ' '); };
+    var varies = function (x) {
+      var lo = Infinity, hi = -Infinity;
+      x.values.forEach(function (v) { if (v < lo) lo = v; if (v > hi) hi = v; });
+      return hi - lo > 1e-9 * Math.max(Math.abs(hi), Math.abs(lo));
+    };
+    return {
+      t: main.rows.map(function (_, i) { return i * dt; }), dt: dt, duration: duration, notes: dedupe(notes),
+      series: stores.map(function (n) { return { id: n.id, label: n.label || n.varName || 'Storage', unit: storageUnit(model, n), values: col(function (w) { return w.q[n.id]; }) }; }),
+      variables: Object.keys((main.rows[0] || {}).globals || {}).map(function (k) { return { id: k, label: k, unit: '', values: col(function (w) { return w.globals[k]; }) }; }).filter(varies),
+      flows: (model.edges || []).filter(function (e) { return e.kind !== 'control' && byId[e.from] && byId[e.to] && main.rows[0] && isFinite(main.rows[0].flows[e.id]); })
+        .map(function (e) { return { id: e.id, label: e.label || name(e.from) + ' → ' + name(e.to), unit: edgeUnit(model, e), values: col(function (w) { return w.flows[e.id]; }) }; })
+    };
   }
   function fmtSig(x) { return String(+x.toPrecision(3)); }
 
@@ -667,6 +689,92 @@
     return out;
   }
 
+  /* ------------------------------------------------------------------
+   * Matrix method. One linear equation per component: its emergy is what
+   * sources bring plus the share f of the emergy of every component that
+   * feeds it,  M = S + F.M,  so  M = (I - F)^-1 . S . This is Odum's
+   * input-output form e = E (X - x)^-1 (1996, Fig. 14.5) written in empower.
+   * Two versions: "marked" uses the splits and co-products of the diagram
+   * (a co-product has f = 1); "splits" divides every branch by its flow, as
+   * input-output analysis does. Feedback goes round until it dies away, and
+   * co-products that meet again add, so both can differ from track summing.
+   * ------------------------------------------------------------------ */
+
+  /** Inverse of a square matrix by Gauss-Jordan with partial pivoting; null if singular. */
+  function invert(A) {
+    var n = A.length, M = A.map(function (row, i) { return row.concat(row.map(function (_, j) { return i === j ? 1 : 0; })); });
+    for (var c = 0; c < n; c++) {
+      var p = c;
+      for (var i = c + 1; i < n; i++) if (Math.abs(M[i][c]) > Math.abs(M[p][c])) p = i;
+      if (Math.abs(M[p][c]) < 1e-12) return null;
+      var tmp = M[p]; M[p] = M[c]; M[c] = tmp;
+      var d = M[c][c];
+      for (var j = c; j < 2 * n; j++) M[c][j] /= d;
+      for (i = 0; i < n; i++) if (i !== c && M[i][c]) { var f = M[i][c]; for (j = c; j < 2 * n; j++) M[i][j] -= f * M[c][j]; }
+    }
+    return M.map(function (row) { return row.slice(n); });
+  }
+
+  function matrix(model, results) {
+    results = results || compute(model);
+    var before = flowsNow;
+    flowsNow = results.flows.edges;
+    try {
+      return { marked: solveMatrix(model, results, false), splits: solveMatrix(model, results, true) };
+    } finally { flowsNow = before; }
+  }
+
+  function solveMatrix(model, results, allSplits) {
+    var nodes = (model.nodes || []).filter(function (n) { return !NON_FLOW_TYPES[n.type]; }), byId = {};
+    nodes.forEach(function (n) { byId[n.id] = n; });
+    var edges = (model.edges || []).filter(function (e) { return byId[e.from] && byId[e.to] && carriesEmergy(e, byId); });
+    var units = nodes.filter(function (n) { return n.type !== 'source' && n.type !== 'sink'; }), at = {};
+    units.forEach(function (n, i) { at[n.id] = i; });
+    var N = units.length, F = units.map(function () { return units.map(function () { return 0; }); }), frac = {}, notes = [];
+    nodes.forEach(function (n) {
+      var outs = edges.filter(function (e) { return e.from === n.id; });
+      if (allSplits && outs.length > 1 && dedupe(outs.map(function (e) { return edgeUnit(model, e); })).length > 1)
+        notes.push('The outputs of "' + (n.label || n.id) + '" are in different units, so dividing by flow has little meaning there.');
+      outputItems(allSplits ? { id: n.id, label: n.label, type: n.type, outputMode: 'split' } : n, outs, notes)
+        .forEach(function (g) { g.forEach(function (it) { frac[it.edge.id] = it.frac; }); });
+    });
+    edges.forEach(function (e) { if (at[e.from] !== undefined && at[e.to] !== undefined) F[at[e.to]][at[e.from]] += frac[e.id]; });
+    var out = { units: units.map(function (n) { return n.id; }), F: F, frac: frac, ok: false, nodes: {}, edges: {}, returned: {}, inputs: {}, notes: dedupe(notes) };
+    var inv = invert(F.map(function (row, i) { return row.map(function (f, j) { return (i === j ? 1 : 0) - f; }); }));
+    // a loop that returns all of its emergy or more has no steady solution: the inverse is missing or has negatives
+    out.ok = !!inv && inv.every(function (row) { return row.every(function (v) { return v > -1e-9; }); });
+
+    // solve each source on its own, then combine sources as in track summing (sun, wind, rain: the largest)
+    var groups = {};
+    nodes.filter(function (n) { return n.type === 'source'; }).forEach(function (s) {
+      var em = (results.sourceInfo[s.id] || {}).emergy;
+      if (!isFinite(em)) return;
+      var S = units.map(function () { return 0; }), key = {};
+      edges.forEach(function (e) {
+        if (e.from !== s.id || at[e.to] === undefined) return;
+        S[at[e.to]] += em * frac[e.id];
+        key['e:' + e.id] = em * frac[e.id];
+        (out.inputs[e.to] = out.inputs[e.to] || []).push({ source: s.id, emergy: em * frac[e.id] });
+      });
+      key['n:' + s.id] = em;
+      if (out.ok) {
+        var M = inv.map(function (row) { return row.reduce(function (a, v, j) { return a + v * S[j]; }, 0); });
+        units.forEach(function (n, i) { key['n:' + n.id] = M[i]; });
+        edges.forEach(function (e) { if (at[e.from] !== undefined) key['e:' + e.id] = M[at[e.from]] * frac[e.id]; });
+      }
+      var g = s.globalRenewable ? '__global_renewable__' : (s.coproductGroup ? 'g:' + s.coproductGroup : 's:' + s.id);
+      maxInto(groups[g] = groups[g] || {}, key);
+    });
+    if (!out.ok) return out;
+    var total = {};
+    Object.keys(groups).forEach(function (g) { addInto(total, groups[g]); });
+    nodes.forEach(function (n) { out.nodes[n.id] = total['n:' + n.id] || 0; });
+    edges.forEach(function (e) { var em = total['e:' + e.id] || 0, x = flowOf(e); out.edges[e.id] = { empower: em, transformity: x > 0 ? em / x : NaN }; });
+    // share of what passes a component that comes back to it: 1 - 1/N_ii
+    units.forEach(function (n, i) { out.returned[n.id] = Math.max(0, 1 - 1 / inv[i][i]); });
+    return out;
+  }
+
   function dedupe(a) { var seen = {}; return a.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; }); }
 
   /* ---------------- Emergy evaluation table and indices ---------------- */
@@ -771,7 +879,7 @@
     return text;
   }
 
-  var api = { simulate: simulate, storageBalances: storageBalances, edgeUnit: edgeUnit, storageUnit: storageUnit,
+  var api = { simulate: simulate, matrix: matrix, storageBalances: storageBalances, edgeUnit: edgeUnit, storageUnit: storageUnit,
               timeFactor: timeFactor, splitUnit: splitUnit, isFormula: isFormula, SECONDS: SECONDS,
               compute: compute, evaluate: evaluate, describeTrack: describeTrack, fmt: fmt, resolveFlows: resolveFlows,
               inputNames: inputNames, nextInputName: nextInputName, EQUATION_TYPES: EQUATION_TYPES,

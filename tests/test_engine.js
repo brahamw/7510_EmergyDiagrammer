@@ -230,5 +230,49 @@ q.edges.push({ id: 'k', from: 'j', to: 'w', kind: 'control', var: 'A' }, { id: '
 q = E.compute(q);
 check('8-6e: a control from a split reads J0 without drawing from it', () => { near(q.flows.edges.k, 100, 'k'); near(q.flows.edges.wo, 200, 'wo'); near(q.flows.edges.b, 70, 'b'); near(q.edges.b.empower, 2100, 'b'); });
 
+console.log('Classic minimodels, against the Excel versions (H.T. & E.C. Odum 2000)');
+const ex = k => examples.find(x => x.key === k).model;
+const peak = v => { const m = Math.max(...v); return [m, v.indexOf(m)]; };
+const get = (s, id) => s.series.find(x => x.id === id).values;
+{ // PREYPRED.xls: plain Euler, 1000 steps of 0.05; every row matches
+  const s = E.simulate(ex('preypred'), { duration: 50, dt: 0.05, method: 'euler' }), H = get(s, 'hq'), C = get(s, 'cq');
+  check('PREYPRED: first steps', () => { near(H[1], 10.225, 'H1'); near(C[1], 4.975, 'C1'); });
+  check('PREYPRED: prey peak 48.939 at step 849', () => { assert.ok(Math.abs(peak(H)[0] - 48.939) < 1e-3); assert.strictEqual(peak(H)[1], 849); });
+  check('PREYPRED: last row H = 3.01623, C = 5.50371', () => { assert.ok(Math.abs(H[1000] - 3.01623) < 1e-5); assert.ok(Math.abs(C[1000] - 5.50371) < 1e-5); });
+  check('Euler error is reported', () => assert.ok(s.notes.some(w => /Runge/.test(w))));
+  const rk = E.simulate(ex('preypred'), { duration: 50, dt: 0.05 }), h = get(rk, 'hq'), c = get(rk, 'cq');
+  // Lotka-Volterra conserves V = k4 H - k5 ln H + k3 C - (k1 E - k2) ln C
+  const V = i => 0.02 * h[i] - 0.3 * Math.log(h[i]) + 0.1 * c[i] - 0.95 * Math.log(c[i]);
+  check('PREYPRED: Runge-Kutta keeps the cycle closed', () => assert.ok(Math.abs(V(1000) - V(0)) < 1e-6));
+}
+{ // The other sheets hold Q for the first step (and RENEW, 2SOURCE use R from the step before), so they run about one step late
+  const s = E.simulate(ex('nonrenew'), { duration: 357, dt: 1, method: 'euler' });
+  check('NONRENEW: sheet peak 81.336, last N 0.6843', () => { assert.ok(Math.abs(peak(get(s, 'q'))[0] / 81.336 - 1) < 0.001); assert.ok(Math.abs(get(s, 'n')[357] - 0.6843) < 0.001); });
+  const w = E.simulate(ex('renew'), { duration: 357, dt: 1, method: 'euler' });
+  check('RENEW: sheet end 83.327', () => assert.ok(Math.abs(get(w, 'q')[357] / 83.327 - 1) < 0.0002));
+  check('RENEW: R = J/(1 + k0 Q) varies and ends near 3.75', () => { assert.deepStrictEqual(w.variables.map(v => v.label), ['R']); assert.ok(Math.abs(w.variables[0].values[357] - 3.75) < 0.001); });
+  check('RENEW: steady state, Q = (J (k1-k2)/k3 - 1)/k0', () => near(get(E.simulate(ex('renew'), { duration: 3000, dt: 1 }), 'q').slice(-1)[0], (35 * 0.008 / 0.03 - 1) / 0.1, 'Q'));
+  const t2 = E.simulate(ex('two-source'), { duration: 357, dt: 1, method: 'euler' });
+  check('2SOURCE: sheet end Q = 40.0015', () => assert.ok(Math.abs(get(t2, 'q')[357] - 40.0015) < 0.001));
+}
+{ const c = E.compute(ex('preypred'));
+  check('constant-force source: emergy from the flow drawn, not the force', () => { near(c.sourceInfo.e.emergy, 10, 'e'); near(c.flows.edges.a, 10, 'a'); }); }
+
+console.log('Matrix method');
+{ const M = E.matrix(fig, r);
+  check('Fig. 6.8 as marked has no matrix solution', () => assert.strictEqual(M.marked.ok, false));
+  check('Fig. 6.8, all splits: outputs add up to the inputs', () => near(M.splits.nodes.Y + M.splits.nodes.Z, 30000, 'Y+Z'));
+  check('Fig. 6.8, all splits: each equation balances', () => near(M.splits.nodes.D, M.splits.nodes.A + M.splits.nodes.B, 'D')); }
+for (const k of ['interaction-switch', 'cistern']) check('no feedback or recombination (' + k + '): matrix = track summing', () => {
+  const c = E.compute(ex(k)), M = E.matrix(ex(k), c);
+  Object.keys(M.marked.nodes).forEach(id => { near(M.marked.nodes[id], c.nodes[id].empower, id); near(M.splits.nodes[id], c.nodes[id].empower, id); }); });
+{ const g = { nodes: [{ id: 's', type: 'source', amount: 100, uev: 1 }, { id: 'p', type: 'process' }, { id: 'r', type: 'process' }, { id: 'y', type: 'export' }],
+    edges: [{ id: 'a', from: 's', to: 'p', energy: 100 }, { id: 'b', from: 'p', to: 'y', energy: 80 }, { id: 'c', from: 'p', to: 'r', energy: 20 }, { id: 'd', from: 'r', to: 'p', energy: 20 }] };
+  const c = E.compute(g), M = E.matrix(g, c).marked;
+  check('recycling 20%: matrix 125 through, 100 out; tracks 100 through, 80 out', () => { near(M.nodes.p, 125, 'p'); near(M.nodes.y, 100, 'y'); near(M.returned.p, 0.2, 'back'); near(c.nodes.p.empower, 100, 'tp'); near(c.nodes.y.empower, 80, 'ty'); }); }
+{ co.nodes[1].outputMode = 'coproduct'; const M = E.matrix(co, E.compute(co));
+  check('recombined co-products count twice in the matrix', () => { near(M.marked.nodes.q, 200, 'q'); near(M.splits.nodes.q, 100, 'q'); }); }
+{ const M = E.matrix(ev, evr); check('sun and rain: only the larger counts, as in track summing', () => near(M.marked.nodes.p, U, 'p')); }
+
 console.log(failures ? `\n${failures} test(s) FAILED` : '\nAll tests passed');
 process.exit(failures ? 1 : 0);

@@ -190,7 +190,7 @@
         }
       }
       if (hasEquationSlot(n) && n.equation && String(n.equation).trim() && !n.hideEquation) {
-        parts.push('<text class="eqtext" x="0" y="' + y + '" text-anchor="middle">J = ' + esc(Expr.pretty(n.equation)) + '</text>');
+        parts.push('<text class="eqtext" x="0" y="' + y + '" text-anchor="middle">' + (model.nodes.some(function (m) { return m.varName === 'J'; }) ? '= ' : 'J = ') + esc(Expr.pretty(n.equation)) + '</text>');
         y += 14;
       }
       nodeValueLines(n).forEach(function (l) {
@@ -790,8 +790,8 @@
       field('Time unit of flows', '<select data-mprop="timeUnit">' + ['yr', 'day', 'hr', 's', 'time'].map(function (u) {
         return '<option' + (model.timeUnit === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select>',
         'Results are in this unit (sej' + perTime() + '). Any pathway or source can be entered in another one, such as J/s, and is converted (1 yr = 365 days).' + (model.timeUnit === 'time' ? ' "time" is generic and is never converted.' : '')) +
-      field('Constants for the whole diagram', '<textarea data-mprop="params" placeholder="e.g. k = 0.002&#10;T = 20">' + esc(model.params || '') + '</textarea>',
-        'Names you can use in any equation, one per line: name = value.') +
+      field('Constants and variables for the diagram', '<textarea data-mprop="params" placeholder="e.g. k = 0.002&#10;T = 20">' + esc(model.params || '') + '</textarea>',
+        'Names you can use in any equation, one per line: name = value. A value can be a formula using the names of storages and sources, e.g. <code>R = J/(1 + k*Q)</code>; it then changes with them.') +
       '<h4>Baseline</h4><p class="small">UEVs in the library are relative to the <b>1.20E25 sej/yr</b> global emergy baseline (Brown et al. 2016). ' +
       'Convert values taken from older sources with the converter on each source.</p>' +
       '<h4>Getting started</h4><ol class="small" style="padding-left:18px;line-height:1.45">' +
@@ -812,9 +812,11 @@
     if (n.type === 'source') {
       h += field('Icon', selectBox('icon', n.icon || 'generic', Object.keys(Sym.ICONS).filter(function (k) { return k !== 'people'; }).map(function (k) { return [k, Sym.ICONS[k].name]; })));
       h += '<h4>Input</h4>';
-      h += '<div class="row3">' + field('Amount', inp('amount', n.amount, 'inputmode="decimal" placeholder="e.g. 3.6E12"')) +
-           field('Unit', inp('unit', n.unit || 'J', 'placeholder="J, kg, $"')) + field('Time', timeSelect(n)) + '</div>' +
-           '<div class="help" id="amountNote">' + amountNote(n) + '</div>';
+      h += '<div class="row3">' + field(n.constantForce ? 'Force' : 'Amount', inp('amount', n.amount, 'inputmode="decimal" placeholder="e.g. 3.6E12"')) +
+           field('Unit', inp('unit', n.unit || 'J', 'placeholder="J, kg, $"')) + (n.constantForce ? field('Name', inp('varName', n.varName, 'placeholder="e.g. E"')) : field('Time', timeSelect(n))) + '</div>' +
+           '<div class="help" id="amountNote">' + amountNote(n) + '</div>' +
+           (n.constantForce ? '' : field('Name in equations', inp('varName', n.varName, 'placeholder="optional, e.g. J"'))) +
+           check('constantForce', n.constantForce, 'Constant force (unlimited): supplies whatever its pathways draw');
       h += field('UEV (sej per ' + esc(n.unit || 'unit') + ')', inp('uev', n.uev, 'inputmode="decimal" placeholder="e.g. 23460"'),
             n.uevItem ? 'From library: <b>' + esc(n.uevItem) + '</b> ' + esc(n.uevUnit || '') + (n.uevRef ? ' – ' + esc(n.uevRef) : '') : '');
       h += '<div class="btnrow"><button data-act="pick-uev">Pick UEV from library…</button><button data-act="convert-uev">Convert baseline…</button></div>';
@@ -928,6 +930,7 @@
 
   function amountNote(n) {
     var info = results && results.sourceInfo[n.id];
+    if (n.constantForce) return 'A force, such as a concentration, used in equations by its name. The emergy comes from the flows drawn' + (info && isFinite(info.amount) ? ': <b>' + fmt(info.amount) + ' ' + esc(n.unit || 'J') + perTime() + '</b>.' : '; give each pathway a flow, e.g. <code>=k*' + esc(n.varName || 'E') + '*Q</code>.');
     if (!info || !isFinite(info.amount)) return 'Leave blank to use the sum of the pathways leaving this source.';
     if (!isFinite(num(n.amount))) return 'Sum of its pathways: <b>' + fmt(shownFlow(n, info.amount)) + ' ' + esc(n.unit || 'J') + perOwnTime(n) + '</b>.';
     return ownTime(n) !== model.timeUnit ? '= <b>' + fmt(info.amount) + ' ' + esc(n.unit || 'J') + perTime() + '</b>' : '';
@@ -1098,6 +1101,7 @@
     if (activeTab === 'evaluation') body.innerHTML = evaluationHtml();
     else if (activeTab === 'pathways') body.innerHTML = pathwaysHtml();
     else if (activeTab === 'tracks') body.innerHTML = tracksHtml();
+    else if (activeTab === 'matrix') body.innerHTML = matrixHtml();
     else if (activeTab === 'simulation') renderSimulation(body);
     else body.innerHTML = notesHtml();
   }
@@ -1195,6 +1199,43 @@
       (results && results.trackCount ? '<p class="small muted">' + results.trackCount.toLocaleString() + ' track steps evaluated.</p>' : '') + '</div></div>';
   }
 
+  /* --------------------------------------------------------------- matrix */
+  function matrixHtml() {
+    var M = Eng.matrix(model, results), units = M.marked.units.map(nodeById);
+    if (!units.length || !Object.keys(M.marked.inputs).length) return '<p class="muted">Add sources with an amount and a UEV, and pathways from them, to solve the diagram as a set of equations.</p>';
+    var pt = perTime(), diff = function (a, b) { return !isFinite(a) || Math.abs(a - b) <= 1e-6 * Math.max(Math.abs(a), Math.abs(b), 1e-300) ? '' : (b > 0 ? (a > b ? '+' : '−') + Math.abs(100 * (a - b) / b).toFixed(0) + '%' : 'differs'); };
+    var cell = function (v, t) { return '<td class="num">' + (isFinite(v) ? fmt(v) : '–') + '</td><td class="num small ' + (diff(v, t) ? 'differs' : 'muted') + '">' + (isFinite(v) ? diff(v, t) || 'same' : '') + '</td>'; };
+    var h = '<div class="eval-grid"><div>';
+    if (!M.marked.ok) h += '<p class="matrix-bad"><b>The diagram as marked has no matrix solution.</b> Some loops return as much emergy as they take or more, because each co-product in them carries the full emergy. Track summing avoids this by stopping where a track meets its own path.</p>';
+    h += '<table class="data"><thead><tr><th>Component</th><th class="num">Track summing (sej' + pt + ')</th><th class="num" colspan="2">Matrix, as marked</th><th class="num" colspan="2">Matrix, all outputs split</th><th class="num" title="Share of the emergy through a component that returns to it (all outputs split)">Returned</th></tr></thead><tbody>';
+    units.forEach(function (n) {
+      if (n.type === 'junction' && !n.label) return;
+      var t = results.nodes[n.id].empower, a = M.marked.nodes[n.id], b = M.splits.nodes[n.id], back = M.splits.returned[n.id];
+      h += '<tr class="clickable" data-select-node="' + n.id + '"><td>' + esc(placeName(n)) + '</td><td class="num">' + fmt(t) + '</td>' + cell(a, t) + cell(b, t) + '<td class="num">' + (back > 1e-9 ? Math.round(back * 100) + '%' : '–') + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    var rows = model.edges.filter(function (e) { return results.edges[e.id] && isFinite(results.edges[e.id].transformity); });
+    if (rows.length) h += '<details><summary>Transformities of the pathways</summary><table class="data"><thead><tr><th>Pathway</th><th class="num">Track summing</th><th class="num" colspan="2">Matrix, as marked</th><th class="num" colspan="2">Matrix, all outputs split</th><th>Unit</th></tr></thead><tbody>' +
+      rows.map(function (e) {
+        var t = results.edges[e.id].transformity, tr = function (m) { return (m.edges[e.id] || {}).transformity; };
+        return '<tr class="clickable" data-select-edge="' + e.id + '"><td>' + esc(placeName(nodeById(e.from)) + ' → ' + placeName(nodeById(e.to))) + '</td><td class="num">' + fmt(t) + '</td>' + cell(tr(M.marked), t) + cell(tr(M.splits), t) + '<td>sej/' + esc(edgeUnit(e)) + '</td></tr>';
+      }).join('') + '</tbody></table></details>';
+    h += '<details><summary>The equations</summary><p class="small muted">One for each component: the emergy into it (M) is what sources bring plus its share of the emergy of each component that feeds it. Splits and co-products as marked; the second column divides every output by flow.</p><table class="data"><thead><tr><th>As marked</th><th>All outputs split</th></tr></thead><tbody>' +
+      units.map(function (n, i) { return '<tr><td class="mono">' + matrixEquation(M.marked, units, i) + '</td><td class="mono">' + matrixEquation(M.splits, units, i) + '</td></tr>'; }).join('') + '</tbody></table></details>';
+    if (M.splits.notes.length) h += '<ul class="small muted">' + M.splits.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    return h + '</div><div class="indices small"><b>Reading this</b><p>The matrix method solves all components at once: <span class="mono">M = (I − F)<sup>−1</sup> S</span>, Odum\'s ε = E(X − x)<sup>−1</sup> (1996, Fig. 14.5).</p>' +
+      '<p><b>Same</b> results mean the diagram has no feedback and no co-products that meet again.</p>' +
+      '<p><b>As marked</b> is higher where feedback goes round a loop or co-products recombine: the matrix counts them again.</p>' +
+      '<p><b>All outputs split</b> is input–output analysis. It adds up over the outputs, but gives each co-product only part of the emergy.</p>' +
+      '<p>Odum recommends track summing for diagrams with co-products and feedback (1996, pp. 272–274). The evaluation table uses it.</p></div></div>';
+  }
+  function matrixEquation(m, units, i) {
+    var sub = function (n) { return 'M<sub>' + esc(placeName(n)) + '</sub>'; };
+    var terms = (m.inputs[units[i].id] || []).map(function (x) { return fmt(x.emergy); });
+    units.forEach(function (n, j) { var f = m.F[i][j]; if (f) terms.push((Math.abs(f - 1) < 1e-9 ? '' : +f.toPrecision(3) + '·') + sub(n)); });
+    return sub(units[i]) + ' = ' + (terms.join(' + ') || '0');
+  }
+
   /* ----------------------------------------------------------- simulation */
   // one fixed colour per storage, in drawing order; a ninth and later storage is grey but still labelled
   var SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
@@ -1204,24 +1245,33 @@
     var opts = model.sim || {};
     var stores = model.nodes.filter(function (n) { return n.type === 'storage'; });
     if (!stores.length) { simResult = null; body.innerHTML = '<p class="muted">Add a storage to see its quantity change over time. Each storage follows dQ/dt = inflows − outflows, starting from its quantity.</p>'; return; }
-    var s = simResult = Eng.simulate(model, { duration: opts.duration, dt: opts.dt });
+    var s = simResult = Eng.simulate(model, opts), flows = opts.show === 'flows';
     var tu = model.timeUnit;
     var h = '<div class="sim-bar"><label>Run for <input data-sim="duration" inputmode="decimal" value="' + esc(opts.duration == null ? '' : opts.duration) + '" placeholder="100"> ' + tu + '</label>' +
       '<label>Time step <input data-sim="dt" inputmode="decimal" value="' + esc(opts.dt == null ? '' : opts.dt) + '" placeholder="' + esc(+s.dt.toPrecision(3)) + '"> ' + tu + '</label>' +
+      '<label>Method <select data-sim="method">' + [['rk4', 'Runge–Kutta (accurate)'], ['euler', 'Euler (as in spreadsheets)']].map(function (o) { return '<option value="' + o[0] + '"' + ((opts.method || 'rk4') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label>Show <select data-sim="show"><option value="">Quantities</option><option value="flows"' + (flows ? ' selected' : '') + '>Flows</option></select></label>' +
       '<button data-act="sim-final" title="Set each storage to the quantity it has at the end of the run, so the evaluation uses those flows">Use final quantities</button>' +
       '<button data-act="sim-csv">Save as CSV</button></div>';
     if (s.notes.length) h += '<ul class="warnings small">' + s.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
     var groups = [], byUnit = {};
-    s.series.forEach(function (x, i) {
-      x.color = SERIES[i] || '#8a8f98';
-      if (!byUnit[x.unit]) groups.push(byUnit[x.unit] = { unit: x.unit, series: [] });
-      byUnit[x.unit].series.push(x);
-    });
+    var put = function (list, title, per) {
+      list.forEach(function (x, i) {
+        x.color = SERIES[i] || '#8a8f98';
+        var k = title + x.unit;
+        if (!byUnit[k]) groups.push(byUnit[k] = { title: title + (x.unit ? ' (' + x.unit + per + ')' : ''), unit: x.unit, series: [] });
+        byUnit[k].series.push(x);
+      });
+    };
+    if (flows) put(s.flows, 'Flows', perTime());
+    else { put(s.series, 'Quantity stored', ''); put(s.variables, 'Variables', ''); }
+    var shown = flows ? s.flows : s.series.concat(s.variables), unitText = function (x) { return x.unit ? ' (' + esc(x.unit) + (flows ? perTime() : '') + ')' : ''; };
+    if (flows && s.flows.length > 8) h += '<p class="small muted">The first 8 flows are in colour and the rest in grey; point at the chart or open the table to read them.</p>';
     h += '<div class="sim-charts">' + groups.map(function (g, i) { return '<div class="chart" data-chart="' + i + '"></div>'; }).join('') + '</div>';
     var last = s.t.length - 1, rows = 20, picks = [];
     for (var k = 0; k <= rows; k++) { var at = Math.round(last * k / rows); if (picks.indexOf(at) < 0) picks.push(at); }
-    h += '<details><summary>Table of values</summary><table class="data sim-table"><thead><tr><th class="num">Time (' + tu + ')</th>' + s.series.map(function (x) { return '<th class="num">' + esc(x.label) + ' (' + esc(x.unit) + ')</th>'; }).join('') + '</tr></thead><tbody>' +
-      picks.map(function (p) { return '<tr><td class="num">' + fmt(s.t[p]) + '</td>' + s.series.map(function (x) { return '<td class="num">' + fmt(x.values[p]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></details>' +
+    h += '<details><summary>Table of values</summary><table class="data sim-table"><thead><tr><th class="num">Time (' + tu + ')</th>' + shown.map(function (x) { return '<th class="num">' + esc(x.label) + unitText(x) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      picks.map(function (p) { return '<tr><td class="num">' + fmt(s.t[p]) + '</td>' + shown.map(function (x) { return '<td class="num">' + fmt(x.values[p]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></details>' +
       '<p class="small muted">Each storage follows dQ/dt = inflows − outflows, with every equation re-evaluated as the quantities change. Rate constants are per ' + TIME_NAMES[tu] + '. The emergy evaluation is separate: it assumes steady state and uses the flows at the quantities entered on the diagram.</p>';
     body.innerHTML = h;
     groups.forEach(function (g, i) { drawChart(body.querySelector('[data-chart="' + i + '"]'), s.t, g); });
@@ -1238,12 +1288,14 @@
 
   function drawChart(el, t, g) {
     var W = Math.max(320, el.clientWidth || 600), H = Math.max(150, Math.min(280, $('tabBody').clientHeight - 62)), m = { l: 62, r: 120, t: 26, b: 34 };
-    var tMax = t[t.length - 1] || 1, top = 0;
-    g.series.forEach(function (s) { s.values.forEach(function (v) { if (v > top) top = v; }); });
-    var yt = niceTicks(top, 4), yMax = yt[yt.length - 1], xt = niceTicks(tMax, 6).filter(function (v) { return v <= tMax * 1.0001; });
-    var X = function (v) { return m.l + v / tMax * (W - m.l - m.r); }, Y = function (v) { return H - m.b - v / yMax * (H - m.t - m.b); };
-    var h = '<svg width="' + W + '" height="' + H + '" role="img" aria-label="Quantity stored over time, in ' + esc(g.unit) + '">' +
-      '<text class="c-title" x="0" y="14">Quantity stored (' + esc(g.unit) + ')</text>';
+    var tMax = t[t.length - 1] || 1, top = 0, low = 0;
+    g.series.forEach(function (s) { s.values.forEach(function (v) { if (v > top) top = v; if (v < low) low = v; }); });
+    var yt = niceTicks(Math.max(top, -low), 4);
+    if (low < 0) yt = yt.slice(1).map(function (v) { return -v; }).reverse().concat(top > 0 ? yt : [0]);
+    var yMin = yt[0], yMax = yt[yt.length - 1], xt = niceTicks(tMax, 6).filter(function (v) { return v <= tMax * 1.0001; });
+    var X = function (v) { return m.l + v / tMax * (W - m.l - m.r); }, Y = function (v) { return H - m.b - (v - yMin) / (yMax - yMin) * (H - m.t - m.b); };
+    var h = '<svg width="' + W + '" height="' + H + '" role="img" aria-label="' + esc(g.title) + ' over time">' +
+      '<text class="c-title" x="0" y="14">' + esc(g.title) + '</text>';
     yt.forEach(function (v) { h += '<line class="c-grid" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '"/><text class="c-tick" x="' + (m.l - 7) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + fmt(v) + '</text>'; });
     xt.forEach(function (v) { h += '<text class="c-tick" x="' + X(v) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + fmt(v) + '</text>'; });
     h += '<text class="c-tick" x="' + (W - m.r) + '" y="' + (H - 3) + '" text-anchor="end">Time (' + model.timeUnit + ')</text>';
@@ -1277,8 +1329,9 @@
 
   function simulationCSV() {
     var s = simResult, q = function (v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
-    return [['Time (' + model.timeUnit + ')'].concat(s.series.map(function (x) { return x.label + ' (' + x.unit + ')'; })).map(q).join(',')]
-      .concat(s.t.map(function (t, i) { return [+t.toPrecision(8)].concat(s.series.map(function (x) { return x.values[i]; })).join(','); })).join('\r\n');
+    var all = s.series.concat(s.variables, s.flows.map(function (x) { return { label: x.label, unit: x.unit + perTime(), values: x.values }; }));
+    return [['Time (' + model.timeUnit + ')'].concat(all.map(function (x) { return x.label + (x.unit ? ' (' + x.unit + ')' : ''); })).map(q).join(',')]
+      .concat(s.t.map(function (t, i) { return [+t.toPrecision(8)].concat(all.map(function (x) { return x.values[i]; })).join(','); })).join('\r\n');
   }
 
   /* --------------------------------------------------------------- modals */
@@ -1346,6 +1399,8 @@
       '<h3>Storages over time</h3><ul>' +
       '<li>A storage changes by dQ/dt = inflows − outflows. Select it to see the net change at its present quantity, and open the <b>Simulation</b> tab to see it over time.</li>' +
       '<li>Make outflows depend on the quantity, e.g. <code>=0.1*Q</code>, and the storage finds its own steady level. A fixed outflow makes it grow or empty without end.</li>' +
+      '<li>A line in the Diagram panel can be a variable, e.g. <code>R = J/(1 + k*Q)</code> for the part of a renewable flow not yet used. Give storages and sources names to use them there. A <b>constant force</b> source supplies whatever is drawn from it.</li>' +
+      '<li>The <b>Euler</b> method repeats what a spreadsheet does; <b>Runge–Kutta</b> is far more accurate at the same step. Try both on the prey–predator example.</li>' +
       '<li>The emergy evaluation assumes steady state. Choose <i>Use final quantities</i> after a run that has levelled off, to evaluate the diagram there.</li></ul>' +
       '<h3>Interactions, switches and equations</h3><ul>' +
       '<li>Each pathway into an <b>interaction</b> or <b>switch</b> is an input arm with a name, shown on the diagram (A, B, …; rename them in the inspector). Its value is the flow on that pathway.</li>' +
@@ -1354,6 +1409,7 @@
       '<li>Storages can have a quantity and a name (e.g. Q) for use in equations, such as <code>if(Q &gt;= T, k*B, 0)</code>. To show what controls a switch, use the <b>Control</b> tool: click the storage, then the switch. The dotted line is an input arm whose value is the quantity stored, e.g. <code>if(A &gt;= T, k*B, 0)</code> with A the control. It draws nothing from the storage and carries no emergy. Constants for the whole diagram go in the Diagram panel.</li>' +
       '<li>Syntax: + − * / ^, parentheses, comparisons &lt; &lt;= &gt; &gt;= == !=, and, or, not, min(), max(), exp(), ln(), log10(), sqrt(), abs(), pow(), if(condition, a, b). Write k*A*B (kAB is read as one name).</li>' +
       '<li>In emergy accounting all inputs to an interaction are required, so the output carries the emergy of all of them. A switched-off (zero) flow carries no emergy.</li></ul>' +
+      '<h3>Matrix method</h3><p class="small">The <b>Matrix</b> tab solves the diagram as simultaneous equations and compares the result with track summing. The two agree unless there is feedback or co-products meet again.</p>' +
       '<h3>Indices</h3><p class="small">R renewable, N local nonrenewable, F = M + S purchased, U = R + N + F. EYR = U/F, ELR = (N + F)/R, ESI = EYR/ELR, %R = R/U, EIR = F/(R + N) (Brown &amp; Ulgiati 2004).</p>' +
       '<h3>Files</h3><p class="small">Work is kept in this browser automatically. In Chrome and Edge, <b>Save as…</b> lets you choose any folder, and <b>Save</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) then writes to the same file. To save to Google Drive, install Google Drive for desktop and choose its folder. Brave, Firefox and Safari use the browser\'s download setting instead; <b>Save as…</b> explains how to be asked for the folder. <b>Export</b> makes an SVG or PNG of the diagram and a CSV of the evaluation table.</p>');
   }
@@ -1559,7 +1615,7 @@
   function init() {
     setupDefs();
     renderPalette();
-    $('exampleMenu').innerHTML = EXAMPLES.map(function (x, i) { return '<button data-example="' + i + '">' + esc(x.title) + '</button>'; }).join('');
+    $('exampleMenu').innerHTML = EXAMPLES.map(function (x, i) { return (x.group && x.group !== (EXAMPLES[i - 1] || {}).group ? '<div class="menu-head">' + esc(x.group) + '</div>' : '') + '<button data-example="' + i + '">' + esc(x.title) + '</button>'; }).join('');
 
     document.addEventListener('click', function (evt) {
       var mb = evt.target.closest('.menu-btn');
@@ -1636,7 +1692,8 @@
       var k = e.target.dataset.sim;
       if (!k) { onInspectorChange(); return; }
       checkpoint(); model.sim = model.sim || {};
-      if (num(e.target.value) > 0) model.sim[k] = num(e.target.value); else delete model.sim[k];
+      if (e.target.tagName === 'SELECT') { if (e.target.value && e.target.value !== 'rk4') model.sim[k] = e.target.value; else delete model.sim[k]; }
+      else if (num(e.target.value) > 0) model.sim[k] = num(e.target.value); else delete model.sim[k];
       update({ keepInspector: true });
     });
 

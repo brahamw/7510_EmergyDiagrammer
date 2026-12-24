@@ -50,6 +50,15 @@ see below). You can also download the repository and double-click `index.html`; 
   equation as quantities change, and warns when the time step is too large or a storage runs empty.
   On a pathway leaving a storage, `Q` is its quantity, e.g. `=0.1*Q`. The emergy evaluation itself
   assumes steady state; *Use final quantities* evaluates the diagram at the end of a run.
+  A line in the Diagram panel may be a variable, e.g. `R = J/(1 + k*Q)`, using the names of storages and
+  sources. A *constant force* source supplies whatever is drawn from it. Runs use Runge–Kutta, or Euler to
+  repeat a spreadsheet; quantities, variables and flows can be plotted and saved as CSV.
+- **Matrix method**: the *Matrix* tab solves the diagram as simultaneous equations, M = (I − F)⁻¹ S (Odum
+  1996, Fig. 14.5: ε = E(X − x)⁻¹), and compares it with track summing, first with splits and co-products as
+  marked and then with every output split (input–output analysis). They agree unless there is feedback or
+  co-products meet again. Fig. 6.8 as marked has no matrix solution, because its loops return more than they take.
+  Where part of a flow is simply recycled the matrix keeps the total: with 20% returned, the output carries all
+  the emergy, while track summing stops the returning track and gives the output 80%.
 - **Read**: switch the pathway labels between *Energy*, *Emergy* and *Transformity* (the three panels
   of Odum's Fig. 6.8). The *Tracks* tab lists every track reaching a selected component, in the style
   of Odum's figure legends. The *Evaluation table* tab gives the standard emergy table (R, N, M, S,
@@ -69,6 +78,10 @@ Odum (1996), *Environmental Accounting*, Figure 6.8, pp. 100–101 is built in (
 checked by the tests: emergy to A = 28,250, B = 18,500, C = 27,500, D = 30,000, E = 15,000,
 exports Y = 7,500 and Z = 30,000 sej/time, and the transformities of Fig. 6.8c.
 
+Four minimodels from Odum & Odum (2000) are built in as simulation examples and checked against their Excel
+versions. PREYPRED matches every row. NONRENEW, RENEW and 2SOURCE reach the same end points; the sheets run
+about one step late because they hold Q for the first step (and RENEW and 2SOURCE use the R of the step before).
+
 ```
 node tests/test_engine.js
 ```
@@ -78,12 +91,12 @@ node tests/test_engine.js
 | file | what it is |
 |---|---|
 | `index.html`, `css/style.css` | The page. |
-| `js/engine.js` | Units, equation resolution, storage simulation, track summing, evaluation table and indices. No browser dependencies; runs in Node for the tests. |
+| `js/engine.js` | Units, equation resolution, storage simulation, matrix method, track summing, evaluation table and indices. No browser dependencies; runs in Node for the tests. |
 | `js/expr.js` | Expression parser for interaction, switch and pathway equations. |
 | `js/app.js` | Editor: canvas, palette, inspector, tables, files. |
 | `js/symbols.js` | Course symbol set (shapes and source icons) and the palette. |
 | `js/uev_library.js` | UEV library, generated from the course workbook. Do not edit by hand. |
-| `js/examples.js` | Built-in examples (Odum 1996 Fig. 6.8; an interaction and threshold switch; a rainwater cistern). |
+| `js/examples.js` | Built-in examples (Odum 1996 Fig. 6.8; an interaction and threshold switch; a rainwater cistern; RENEW, NONRENEW, 2SOURCE and PREYPRED). |
 | `tools/build_uev.py` | Rebuilds the UEV library: `python tools/build_uev.py path/to/751_24_X4_UEV_Master.xlsx` (needs `openpyxl`). |
 | `tests/test_engine.js` | Engine tests (Node 16+). |
 
@@ -104,7 +117,8 @@ Node `outputMode` is `split` (default), `coproduct`, or `custom` (pathways with 
 `splitGroup` split; pathways with none are co-products). A split or merge point is a node of type
 `junction`. Sources and pathways may have a `timeUnit` (`s`, `hr`, `day`, `yr`) when it differs from the
 diagram's; a pathway `energy` may also be a share (`"25%"`) or blank (the source amount, equation result
-or remainder); `sim` holds the simulation `duration` and `dt`.
+or remainder); `sim` holds the simulation `duration`, `dt` and `method` (`rk4` or `euler`). Sources may have a `varName`
+and `constantForce`.
 
 ## Publishing with GitHub Pages
 
@@ -115,6 +129,7 @@ branch `main`, folder `/ (root)`. The app is then served at the address above.
 
 - Odum, H.T. 1983. *Systems Ecology: An Introduction*. Wiley. Ch. 8, Intersections.
 - Odum, H.T. 1996. *Environmental Accounting: Emergy and Environmental Decision Making*. Wiley. Ch. 6.
+- Odum, H.T. & Odum, E.C. 2000. *Modeling for All Scales: An Introduction to System Simulation*. Academic Press.
 - Tennenbaum, S.E. 1988. *Network Energy Expenditures for Subsystem Production*. M.S. thesis, University of Florida.
 - Valyi, R. & Ortega, E. 2004. Emergy Simulator, an open source simulation platform dedicated to systems ecology and emergy studies. In *Advances in Energy Studies IV*, Campinas, pp. 349–360.
 - Brown, M.T. & Ulgiati, S. 2004. Emergy analysis and environmental accounting. *Encyclopedia of Energy* 2: 329–354.

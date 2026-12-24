@@ -117,6 +117,134 @@
           { id: 'e', from: 'q', to: 'hs', kind: 'material', energy: '=0.02*Q' }
         ]
       }
+    },
+    {
+      key: 'renew', group: 'Simulation models (Odum & Odum 2000)',
+      title: 'RENEW – growth on a renewable source',
+      model: {
+        format: 'emergy-diagram', version: 1, title: 'RENEW',
+        notes: 'Growth on a steady renewable source, after the minimodel RENEW (H.T. and E.C. Odum, Modeling for All Scales, 2000). ' +
+               'The source supplies J per time whatever is used. R is the part not yet used: R = J - k0*R*Q, so R = J/(1 + k0*Q). ' +
+               'dQ/dt = k1*R*Q - k2*R*Q - k3*Q. Assets grow until production only replaces losses. ' +
+               'Units are generic and the UEV of 1 is a placeholder.',
+        timeUnit: 'time', params: 'k0 = 0.1\nk1 = 0.01\nk2 = 0.002\nk3 = 0.03\nR = J/(1 + k0*Q)', sim: { duration: 300, dt: 1 },
+        nodes: [
+          { id: 'bd', type: 'boundary', shape: 'box', x: 470, y: 240, w: 580, h: 360, label: 'RENEW' },
+          { id: 's', type: 'source', icon: 'generic', x: 80, y: 260, w: 64, h: 64, label: 'Energy source', amount: 35, unit: 'J', uev: 1, category: 'R', varName: 'J' },
+          { id: 'j', type: 'junction', x: 240, y: 260, w: 9, h: 9, label: '' },
+          { id: 'x', type: 'interaction', x: 400, y: 260, w: 64, h: 34, label: '', fn: 'custom', glyph: 'X', equation: 'k1*R*Q', params: '' },
+          { id: 'q', type: 'storage', x: 590, y: 170, w: 84, h: 84, label: 'Assets', quantity: 0.1, varName: 'Q' },
+          { id: 'y', type: 'export', x: 830, y: 260, w: 40, h: 28, label: 'Losses' },
+          { id: 'u', type: 'export', x: 830, y: 370, w: 40, h: 28, label: 'Unused' },
+          { id: 'hs', type: 'sink', x: 400, y: 460, w: 34, h: 28, label: '' }
+        ],
+        edges: [
+          { id: 'a', from: 's', to: 'j', kind: 'energy', energy: '', label: 'J' },
+          { id: 'b', from: 'j', to: 'x', kind: 'energy', energy: '=k0*R*Q', var: 'B', label: 'Use' },
+          { id: 'r', from: 'j', to: 'u', kind: 'energy', energy: '', label: 'R', bend: { x: 420, y: 368 } },
+          { id: 'p', from: 'x', to: 'q', kind: 'energy', energy: '', label: 'Production', bend: { x: 510, y: 245 } },
+          { id: 'f', from: 'q', to: 'x', kind: 'energy', energy: '=k2*R*Q', var: 'A', label: 'Feedback', bend: { x: 440, y: 150 } },
+          { id: 'l', from: 'q', to: 'y', kind: 'energy', energy: '=k3*Q', label: 'Depreciation', bend: { x: 695, y: 245 } },
+          { id: 'h', from: 'x', to: 'hs', kind: 'energy', energy: '' }
+        ]
+      }
+    },
+    {
+      key: 'nonrenew', group: 'Simulation models (Odum & Odum 2000)',
+      title: 'NONRENEW – growth on a nonrenewable reserve',
+      model: {
+        format: 'emergy-diagram', version: 1, title: 'NONRENEW',
+        notes: 'Growth on a limited reserve that is used up, after the minimodel NONRENEW (H.T. and E.C. Odum, Modeling for All Scales, 2000): ' +
+               'beetles on a dead log, or a mining town. dN/dt = -k0*N*Q; dQ/dt = k1*N*Q - k2*N*Q - k3*Q. ' +
+               'Growth turns to decline when (k1 - k2)*N falls below k3, here at N = 30, well before the reserve is gone. Units are generic.',
+        timeUnit: 'time', params: 'k0 = 0.001\nk1 = 0.003\nk2 = 0.002\nk3 = 0.03', sim: { duration: 300, dt: 1 },
+        nodes: [
+          { id: 'bd', type: 'boundary', shape: 'box', x: 470, y: 240, w: 580, h: 340, label: 'NONRENEW' },
+          { id: 'n', type: 'storage', x: 80, y: 250, w: 84, h: 84, label: 'Energy reserve', quantity: 160, varName: 'N' },
+          { id: 'x', type: 'interaction', x: 380, y: 260, w: 64, h: 34, label: '', fn: 'custom', glyph: 'X', equation: 'k1*N*Q', params: '' },
+          { id: 'q', type: 'storage', x: 590, y: 170, w: 84, h: 84, label: 'Assets', quantity: 0.1, varName: 'Q' },
+          { id: 'y', type: 'export', x: 830, y: 260, w: 40, h: 28, label: 'Losses' },
+          { id: 'hs', type: 'sink', x: 380, y: 450, w: 34, h: 28, label: '' }
+        ],
+        edges: [
+          { id: 'b', from: 'n', to: 'x', kind: 'energy', energy: '=k0*N*Q', var: 'B', label: 'Energy use' },
+          { id: 'p', from: 'x', to: 'q', kind: 'energy', energy: '', label: 'Production', bend: { x: 505, y: 245 } },
+          { id: 'f', from: 'q', to: 'x', kind: 'energy', energy: '=k2*N*Q', var: 'A', label: 'Feedback', bend: { x: 430, y: 150 } },
+          { id: 'l', from: 'q', to: 'y', kind: 'energy', energy: '=k3*Q', label: 'Depreciation', bend: { x: 695, y: 245 } },
+          { id: 'h', from: 'x', to: 'hs', kind: 'energy', energy: '' }
+        ]
+      }
+    },
+    {
+      key: 'two-source', group: 'Simulation models (Odum & Odum 2000)',
+      title: '2SOURCE – renewable and nonrenewable sources together',
+      model: {
+        format: 'emergy-diagram', version: 1, title: '2SOURCE',
+        notes: 'RENEW and NONRENEW combined, after the minimodel 2SOURCE (H.T. and E.C. Odum, Modeling for All Scales, 2000), which they called "the future model": ' +
+               'a surge of growth on both sources, then decline to the level the renewable source can support. ' +
+               'dN/dt = -k0*N*Q; R = J/(1 + k*Q); dQ/dt = k1*N*Q - k2*N*Q - k3*Q + k4*R*Q. ' +
+               'k4 is production net of the feedback from Q, so that feedback is drawn as a control line. Units are generic and the UEV of 1 is a placeholder.',
+        timeUnit: 'time', params: 'k = 0.1\nk0 = 0.0007\nk1 = 0.001\nk2 = 0.0002\nk3 = 0.08\nk4 = 0.002\nR = J/(1 + k*Q)', sim: { duration: 300, dt: 1 },
+        nodes: [
+          { id: 'bd', type: 'boundary', shape: 'box', x: 510, y: 280, w: 640, h: 470, label: '2SOURCE' },
+          { id: 'n', type: 'storage', x: 80, y: 140, w: 84, h: 84, label: 'Energy reserve', quantity: 150, varName: 'N' },
+          { id: 's', type: 'source', icon: 'generic', x: 80, y: 330, w: 64, h: 64, label: 'Renewable energy', amount: 200, unit: 'J', uev: 1, category: 'R', varName: 'J' },
+          { id: 'j', type: 'junction', x: 250, y: 330, w: 9, h: 9, label: '' },
+          { id: 'x1', type: 'interaction', x: 370, y: 190, w: 64, h: 34, label: '', fn: 'custom', glyph: 'X', equation: 'k1*N*Q', params: '' },
+          { id: 'x2', type: 'interaction', x: 490, y: 330, w: 64, h: 34, label: '', fn: 'custom', glyph: 'X', equation: 'k4*R*Q', params: '' },
+          { id: 'q', type: 'storage', x: 690, y: 170, w: 84, h: 84, label: 'Assets', quantity: 1, varName: 'Q' },
+          { id: 'y', type: 'export', x: 910, y: 290, w: 40, h: 28, label: 'Losses' },
+          { id: 'u', type: 'export', x: 910, y: 440, w: 40, h: 28, label: 'Unused' },
+          { id: 'hs', type: 'sink', x: 430, y: 570, w: 34, h: 28, label: '' }
+        ],
+        edges: [
+          { id: 'b', from: 'n', to: 'x1', kind: 'energy', energy: '=k0*N*Q', var: 'B', label: 'Use of N' },
+          { id: 'p1', from: 'x1', to: 'q', kind: 'energy', energy: '', label: 'Production on N' },
+          { id: 'f1', from: 'q', to: 'x1', kind: 'energy', energy: '=k2*N*Q', var: 'A', label: 'Feedback', bend: { x: 500, y: 85 } },
+          { id: 'a', from: 's', to: 'j', kind: 'energy', energy: '', label: 'J' },
+          { id: 'b2', from: 'j', to: 'x2', kind: 'energy', energy: '=k*R*Q', var: 'B', label: 'Use of R' },
+          { id: 'r', from: 'j', to: 'u', kind: 'energy', energy: '', label: 'R', bend: { x: 500, y: 445 } },
+          { id: 'p2', from: 'x2', to: 'q', kind: 'energy', energy: '', label: 'Production on R', bend: { x: 640, y: 305 } },
+          { id: 'f2', from: 'q', to: 'x2', kind: 'control', energy: '', var: 'A', bend: { x: 545, y: 245 } },
+          { id: 'l', from: 'q', to: 'y', kind: 'energy', energy: '=k3*Q', label: 'Depreciation', bend: { x: 775, y: 260 } },
+          { id: 'h1', from: 'x1', to: 'hs', kind: 'energy', energy: '' },
+          { id: 'h2', from: 'x2', to: 'hs', kind: 'energy', energy: '' }
+        ]
+      }
+    },
+    {
+      key: 'preypred', group: 'Simulation models (Odum & Odum 2000)',
+      title: 'PREYPRED – prey and predator oscillation',
+      model: {
+        format: 'emergy-diagram', version: 1, title: 'PREYPRED',
+        notes: 'Prey and predator, after the minimodel PREYPRED (H.T. and E.C. Odum, Modeling for All Scales, 2000). E is a constant force: an unlimited source that supplies whatever is drawn. ' +
+               'dH/dt = k1*E*H - k2*H - k3*C*H; dC/dt = k4*C*H - k5*C. The exact solution repeats the same cycle for ever. ' +
+               'With the Euler method (as in the spreadsheet, 1000 steps of 0.05) the swings slowly widen: that is an error of the method, not of the model. ' +
+               'Compare the two methods in the Simulation tab. k1 and k4 are net of feedback, so the feedbacks are drawn as control lines. Units are generic and the UEV of 1 is a placeholder.',
+        timeUnit: 'time', params: 'k1 = 0.001\nk2 = 0.05\nk3 = 0.1\nk4 = 0.02\nk5 = 0.3', sim: { duration: 50, dt: 0.05 },
+        nodes: [
+          { id: 'bd', type: 'boundary', shape: 'box', x: 520, y: 240, w: 700, h: 340, label: 'PREYPRED' },
+          { id: 'e', type: 'source', icon: 'generic', x: 80, y: 260, w: 64, h: 64, label: 'Energy source', amount: 1000, constantForce: true, unit: 'J', uev: 1, category: 'R', varName: 'E' },
+          { id: 'x1', type: 'interaction', x: 260, y: 260, w: 64, h: 34, label: '', fn: 'custom', glyph: 'X', equation: 'k1*E*H', params: '' },
+          { id: 'hq', type: 'storage', x: 410, y: 160, w: 76, h: 76, label: 'Prey', quantity: 10, varName: 'H' },
+          { id: 'x2', type: 'interaction', x: 580, y: 260, w: 64, h: 34, label: '', fn: 'custom', glyph: 'X', equation: 'k4*C*H', params: '' },
+          { id: 'cq', type: 'storage', x: 740, y: 160, w: 76, h: 76, label: 'Predator', quantity: 5, varName: 'C' },
+          { id: 'y', type: 'export', x: 960, y: 260, w: 40, h: 28, label: 'Deaths' },
+          { id: 'hs', type: 'sink', x: 410, y: 460, w: 34, h: 28, label: '' }
+        ],
+        edges: [
+          { id: 'a', from: 'e', to: 'x1', kind: 'energy', energy: '=k1*E*H', var: 'B', label: 'Food' },
+          { id: 'p1', from: 'x1', to: 'hq', kind: 'energy', energy: '', label: 'Births' },
+          { id: 'f1', from: 'hq', to: 'x1', kind: 'control', energy: '', var: 'A', bend: { x: 300, y: 165 } },
+          { id: 'g', from: 'hq', to: 'x2', kind: 'energy', energy: '=k3*C*H', var: 'B', label: 'Prey eaten' },
+          { id: 'p2', from: 'x2', to: 'cq', kind: 'energy', energy: '', label: 'Growth of C' },
+          { id: 'f2', from: 'cq', to: 'x2', kind: 'control', energy: '', var: 'A', bend: { x: 625, y: 165 } },
+          { id: 'd1', from: 'hq', to: 'hs', kind: 'energy', energy: '=k2*H', label: 'Prey deaths' },
+          { id: 'l', from: 'cq', to: 'y', kind: 'energy', energy: '=k5*C', label: 'Predator deaths' },
+          { id: 'h1', from: 'x1', to: 'hs', kind: 'energy', energy: '' },
+          { id: 'h2', from: 'x2', to: 'hs', kind: 'energy', energy: '' }
+        ]
+      }
     }
   ];
   if (typeof module !== 'undefined' && module.exports) module.exports = examples;
