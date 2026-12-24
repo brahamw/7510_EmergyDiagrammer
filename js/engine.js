@@ -33,6 +33,10 @@
   var MAX_TRACKS = 400000;       // safety cap on enumerated tracks
   var MAX_STORED_TRACKS = 300;   // tracks kept per target for explanations
 
+  /* Pathway kinds: energy, material, information and money are flows. A "control" pathway is a
+   * sensor (Odum 1983, ch. 8): the component it enters reads the quantity of the storage (or the
+   * flow J) it comes from, but nothing is drawn from it and it carries no emergy. */
+
   function num(v) {
     if (v === null || v === undefined || v === '') return NaN;
     var x = typeof v === 'number' ? v : parseFloat(String(v).replace(/,/g, ''));
@@ -88,21 +92,21 @@
     seen = seen || {};
     if (seen[f.id]) return 'J';
     seen[f.id] = 1;
-    var into = (model.edges || []).filter(function (x) { return x.to === f.id; })[0];
+    var into = (model.edges || []).filter(function (x) { return x.to === f.id && x.kind !== 'control'; })[0];
     return into ? edgeUnit(model, into, seen) : 'J';
   }
   function storageUnit(model, n) {
     if (n.unit) return n.unit;
     var edges = model.edges || [];
-    var into = edges.filter(function (e) { return e.to === n.id; })[0];
+    var into = edges.filter(function (e) { return e.to === n.id && e.kind !== 'control'; })[0];
     if (into) return edgeUnit(model, into, {});
-    var out = edges.filter(function (e) { return e.from === n.id && e.unit; })[0];
+    var out = edges.filter(function (e) { return e.from === n.id && e.unit && e.kind !== 'control'; })[0];
     return out ? out.unit : 'J';
   }
 
   /** Emergy carried by a pathway? */
   function carriesEmergy(edge, nodesById) {
-    if (edge.kind === 'money') return false;
+    if (edge.kind === 'money' || edge.kind === 'control') return false;
     if (flowOf(edge) === 0) return false; // a switched-off or zero flow carries nothing
     var t = nodesById[edge.to];
     if (!t || t.type === 'sink') return false;
@@ -276,7 +280,12 @@
       };
     }
 
-    edges.forEach(function (e) { var x = enteredFlow(model, e); if (!isNaN(x)) flows[e.id] = x; });
+    // a control line reads a value where it starts: a storage's quantity, or the J of a source, equation or split
+    var reads = function (e) { var f = byId[e.from]; return e.kind === 'control' && f && (f.type === 'storage' || f.type === 'source' || f.type === 'junction' || hasEq(f)); };
+    edges.forEach(function (e) {
+      if (reads(e)) { var q = byId[e.from].type === 'storage' ? quantityOf(byId[e.from]) : NaN; if (!isNaN(q)) flows[e.id] = q; return; }
+      var x = enteredFlow(model, e); if (!isNaN(x)) flows[e.id] = x;
+    });
     nodes.forEach(function (n) { if (n.type === 'source') { var x = sourceAmount(model, n); if (!isNaN(x)) nodeJ[n.id] = x; } });
     if (!SECONDS[model.timeUnit || 'yr'] && nodes.concat(edges).some(function (o) { return SECONDS[o.timeUnit]; }))
       warnings.push('Some flows have their own time unit, but the diagram uses the generic unit "time", so they were not converted. Choose s, hr, day or yr for the diagram.');
@@ -285,17 +294,17 @@
     function productOuts(nid) {
       return edges.filter(function (e) {
         var t = byId[e.to];
-        return e.from === nid && e.kind !== 'money' && t && t.type !== 'sink' && !NON_FLOW_TYPES[t.type];
+        return e.from === nid && e.kind !== 'money' && e.kind !== 'control' && t && t.type !== 'sink' && !NON_FLOW_TYPES[t.type];
       });
     }
 
     function known(e) { return flows[e.id] !== undefined && !isNaN(flows[e.id]); }
-    function insOf(nid) { return edges.filter(function (e) { return e.to === nid && byId[e.from]; }); }
+    function insOf(nid) { return edges.filter(function (e) { return e.to === nid && e.kind !== 'control' && byId[e.from]; }); }
     /** Pathways that share out J, when they are branches of one flow; null when they are not. */
     function branches(n) {
       var mode = n.type === 'junction' ? 'split' : (n.outputMode || 'split');
-      if (n.type === 'junction') return edges.filter(function (e) { return e.from === n.id && byId[e.to]; });
-      var outs = edges.filter(function (e) { return e.from === n.id && e.kind !== 'money' && byId[e.to] && !NON_FLOW_TYPES[byId[e.to].type]; });
+      if (n.type === 'junction') return edges.filter(function (e) { return e.from === n.id && e.kind !== 'control' && byId[e.to]; });
+      var outs = edges.filter(function (e) { return e.from === n.id && e.kind !== 'money' && e.kind !== 'control' && byId[e.to] && !NON_FLOW_TYPES[byId[e.to].type]; });
       // heat losses count only for a source; an equation gives useful output, after losses
       if (n.type !== 'source') outs = outs.filter(function (e) { return byId[e.to].type !== 'sink'; });
       if (outs.length > 1 && mode !== 'split') return null;
@@ -348,6 +357,10 @@
       });
       edges.forEach(function (e) {
         if (flows[e.id] !== undefined) return;
+        if (reads(e)) {
+          if (byId[e.from].type !== 'storage' && nodeJ[e.from] !== undefined && !isNaN(nodeJ[e.from])) { flows[e.id] = nodeJ[e.from]; changed = true; }
+          return;
+        }
         if (isFormula(e.energy)) {
           var a = ast(formulaSource(e.energy));
           if (a.err) { flows[e.id] = NaN; edgeErr[e.id] = a.err; changed = true; return; }
@@ -417,7 +430,7 @@
     });
     edges.forEach(function (e) {
       if (edgeErr[e.id]) warnings.push('Formula on pathway from ' + label(byId[e.from] || {}) + ': ' + edgeErr[e.id]);
-      else if (isFormula(e.energy) && flows[e.id] === undefined) {
+      else if (isFormula(e.energy) && !reads(e) && flows[e.id] === undefined) {
         if (pendingWhy['e:' + e.id] === 'J') pendingWhy['e:' + e.id] = 'J (the component it leaves needs an equation, or a source its amount)';
         edgeErr[e.id] = 'needs a value for ' + pendingWhy['e:' + e.id];
         warnings.push('Formula on pathway from ' + label(byId[e.from] || {}) + ' needs a value for ' + pendingWhy['e:' + e.id] + '.');
@@ -447,7 +460,7 @@
       var unit = storageUnit(model, n);
       var b = { id: n.id, label: n.label || n.varName || 'Storage', unit: unit, quantity: num(n.quantity), inflow: 0, outflow: 0, unknown: [], otherUnits: [] };
       (model.edges || []).forEach(function (e) {
-        if (e.to !== n.id && e.from !== n.id) return;
+        if ((e.to !== n.id && e.from !== n.id) || e.kind === 'control') return;
         var u = edgeUnit(model, e);
         if (u !== unit) { if (e.kind !== 'money') b.otherUnits.push(u); return; }
         var v = flows[e.id];
@@ -710,10 +723,10 @@
     var exports = nodes.filter(function (n) { return n.type === 'export'; }).map(function (n) {
       var energy = 0, any = false;
       (model.edges || []).forEach(function (e) {
-        if (e.to === n.id && e.kind !== 'money') { var x = results.flows ? results.flows.edges[e.id] : num(e.energy); if (!isNaN(x)) { energy += x; any = true; } }
+        if (e.to === n.id && e.kind !== 'money' && e.kind !== 'control') { var x = results.flows ? results.flows.edges[e.id] : num(e.energy); if (!isNaN(x)) { energy += x; any = true; } }
       });
       var em = (results.nodes[n.id] || {}).empower || 0;
-      var inn = (model.edges || []).filter(function (e) { return e.to === n.id && e.kind !== 'money'; })[0];
+      var inn = (model.edges || []).filter(function (e) { return e.to === n.id && e.kind !== 'money' && e.kind !== 'control'; })[0];
       var unit = n.unit || (inn ? edgeUnit(model, inn) : 'J');
       return { id: n.id, label: n.label || n.id, emergy: em, energy: any ? energy : NaN, unit: unit,
                transformity: any && energy > 0 ? em / energy : NaN,

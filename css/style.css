@@ -82,6 +82,7 @@ textarea { resize: vertical; min-height: 70px; }
 .edge .hit { stroke: transparent; stroke-width: 12; fill: none; cursor: pointer; }
 .edge .line { fill: none; stroke: var(--energy); stroke-width: 1.6; pointer-events: none; }
 .edge.k-information .line { stroke-dasharray: 5 4; }
+.edge.k-control .line { stroke: #7a3d00; stroke-width: 2; stroke-linecap: round; stroke-dasharray: .1 5; }
 .edge.k-money .line { stroke: #2e7d32; stroke-dasharray: 7 4; }
 .edge.k-material .line { stroke: #333; }
 .edge.to-sink .line { stroke: #555; stroke-width: 1.1; stroke-dasharray: 3 3; }

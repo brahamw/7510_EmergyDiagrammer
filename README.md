@@ -12,7 +12,8 @@ see below). You can also download the repository and double-click `index.html`; 
 - **Draw**: drag the course symbols (sources with icons, storage, producer, consumer, process,
   interaction, switch, transaction, heat sink, outputs, a house or box boundary) onto the canvas,
   and connect them by dragging from the blue dot on a symbol. Pathways can carry energy,
-  material, information (dashed) or money (dashed green).
+  material, information (dashed) or money (dashed green). A control line (dotted) shows a switch or
+  interaction reading the quantity of a storage, or a flow; it draws nothing and carries no emergy.
 - **Account**: give each source an amount and a UEV (picked from the course UEV library), give pathways
   their energy flows, and mark which multiple outputs are *splits* and which are *co-products*.
   Emergy (empower) and transformity are computed for every component and pathway by
@@ -31,7 +32,7 @@ see below). You can also download the repository and double-click `index.html`; 
   limiting factor (Monod), two-factor resistance model, threshold switches, or a switch on part of
   the time – or write their own equation with named constants. The result J becomes the output
   flow, so transformities follow. Any pathway flow may also be a formula (`=0.25*J`), and storages
-  can have a named quantity (e.g. `Q`) for use in equations such as `if(Q >= T, k*A, 0)`.
+  can have a named quantity (e.g. `Q`) for use in equations such as `if(Q >= T, k*B, 0)`.
   Equations are parsed by a small built-in language (`js/expr.js`); no JavaScript is evaluated.
 - **Sources and pathways**: a pathway from a source carries the source's amount. Leave its flow blank to
   take the amount, or, with several pathways, leave one blank to take the remainder. A blank amount is
@@ -42,7 +43,8 @@ see below). You can also download the repository and double-click `index.html`; 
 - **Splits**: *Split this pathway* puts a split point on a pathway (Odum 1983, Fig. 8-6). A branch
   carries a share of the flow (`25%`, k·J0), a fixed flow, a formula in `J`, or what is left (J1 − J2).
   Emergy divides in proportion, so the transformity is the same on every branch. Flows of one kind can
-  also merge at the same symbol (Fig. 8-1a). Flow sensors that draw no energy (Fig. 8-6e) are not included.
+  also merge at the same symbol (Fig. 8-1a). A control line from a split point
+  reads the flow without drawing from it, like the sensor in Fig. 8-6e.
 - **Storages over time**: a storage follows dQ/dt = inflows − outflows, including heat losses. The
   *Simulation* tab integrates all storages together (4th-order Runge–Kutta), re-evaluating every
   equation as quantities change, and warns when the time step is too large or a storage runs empty.
@@ -94,7 +96,7 @@ node tests/test_engine.js
 ```
 
 Components may also have `equation` (output J, e.g. `"k*A*B"`), `params` (`"k = 4E-5"`) and,
-for storages, `quantity` and `varName`; pathways may have `var` (input name) and a formula flow
+for storages, `quantity` and `varName`; pathways have a `kind` (`energy`, `material`, `information`, `money`, `control`) and may have `var` (input name) and a formula flow
 (`"=0.5*J"`); the diagram may have `params` for shared constants.
 
 Node `outputMode` is `split` (default), `coproduct`, or `custom` (pathways with the same

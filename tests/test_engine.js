@@ -213,5 +213,22 @@ sim = E.simulate({ timeUnit: 'day', nodes: [{ id: 'q', type: 'storage', quantity
 check('transfer between storages conserves the total', () => sim.t.forEach((t, i) => near(sim.series[0].values[i] + sim.series[1].values[i], 100, 'sum')));
 { const t0 = process.hrtime.bigint(); E.simulate(examples[1].model, { duration: 100 }); console.log('       400-step run: ' + Number(process.hrtime.bigint() - t0) / 1e6 + ' ms'); }
 
+console.log('Control lines');
+const ctl = Q0 => { const c = JSON.parse(JSON.stringify(examples[1].model)); c.nodes.find(n => n.id === 'q').quantity = Q0; return c; };
+q = E.compute(ctl(5000));
+check('the switch reads Q and passes the flow', () => { near(q.flows.edges.c, 5000, 'c'); near(q.flows.edges.o, 1500, 'o'); assert.deepStrictEqual(q.warnings, []); });
+check('no emergy on the control, all of it on the flow', () => { near(q.edges.c.empower, 0, 'c'); near(q.edges.r.empower, q.nodes.q.empower, 'r'); near(q.nodes.sw.empower, q.nodes.q.empower, 'sw'); });
+check('the control draws nothing from the storage', () => near(E.storageBalances(ctl(5000), q.flows.edges)[0].outflow, 2000, 'out'));
+check('below the threshold the switch is off', () => near(E.compute(ctl(3000)).flows.edges.o, 0, 'o'));
+check('the control follows Q during a simulation', () => near(E.simulate(ctl(1000), { duration: 100 }).series[0].values.slice(-1)[0], 5000, 'Q'));
+{ // control alone decides the switch, with an unchanging flow
+  const c = ctl(5000); c.edges.find(e => e.id === 'r').energy = 1500; c.edges.find(e => e.id === 'c').energy = 77;
+  check('a number left on a control line does not replace Q', () => near(E.compute(c).flows.edges.c, 5000, 'c'));
+}
+q = sp(30, '', ''); q.nodes.push({ id: 'w', type: 'interaction', equation: '2*A' }, { id: 'o', type: 'export' });
+q.edges.push({ id: 'k', from: 'j', to: 'w', kind: 'control', var: 'A' }, { id: 'wo', from: 'w', to: 'o' });
+q = E.compute(q);
+check('8-6e: a control from a split reads J0 without drawing from it', () => { near(q.flows.edges.k, 100, 'k'); near(q.flows.edges.wo, 200, 'wo'); near(q.flows.edges.b, 70, 'b'); near(q.edges.b.empower, 2100, 'b'); });
+
 console.log(failures ? `\n${failures} test(s) FAILED` : '\nAll tests passed');
 process.exit(failures ? 1 : 0);

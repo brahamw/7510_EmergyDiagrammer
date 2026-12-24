@@ -139,7 +139,7 @@
       return '<marker id="' + id + '" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse">' +
         '<path d="M0,0.5 L10,5 L0,9.5 Z" fill="' + color + '"/></marker>';
     };
-    $('defs').innerHTML = m('arr', '#333') + m('arr-money', '#2e7d32') + m('arr-sel', '#e8890c') + m('arr-sink', '#555') +
+    $('defs').innerHTML = m('arr', '#333') + m('arr-money', '#2e7d32') + m('arr-sel', '#e8890c') + m('arr-sink', '#555') + m('arr-control', '#7a3d00') +
       '<pattern id="gridDots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="#d5d8de"/></pattern>';
     layers.grid.innerHTML = '<rect x="-20000" y="-20000" width="40000" height="40000" fill="url(#gridDots)"/>';
   }
@@ -277,8 +277,15 @@
     return Sym.boundaryPoint(n, fx, fy);
   }
 
+  /** Value read by a control line: a quantity (no time unit) from a storage, else a flow. */
+  function signalText(e) {
+    var f = nodeById(e.from);
+    return fmt(flowValue(e)) + ' ' + edgeUnit(e) + (f && f.type === 'storage' ? '' : perTime());
+  }
+
   function edgeValue(e) {
     var r = results && results.edges[e.id];
+    if (e.kind === 'control') return viewMode === 'energy' && isFinite(flowValue(e)) ? signalText(e) : '';
     if (viewMode === 'energy') {
       var en = flowValue(e);
       var own = ownTime(e) !== model.timeUnit;
@@ -310,7 +317,7 @@
       var toSink = to && to.type === 'sink';
       var selected = sel.edge === e.id;
       var kind = e.kind || 'energy';
-      var marker = selected ? 'arr-sel' : (kind === 'money' ? 'arr-money' : (toSink ? 'arr-sink' : 'arr'));
+      var marker = selected ? 'arr-sel' : (kind === 'money' ? 'arr-money' : kind === 'control' ? 'arr-control' : (toSink ? 'arr-sink' : 'arr'));
       var parts = ['<path class="hit" d="' + g.d + '"/>',
                    '<path class="line" d="' + g.d + '"' + (to && to.type === 'junction' ? '' : ' marker-end="url(#' + marker + ')"') + '/>'];
       var val = edgeValue(e);
@@ -344,7 +351,7 @@
     model.nodes.forEach(function (n) {
       if (isFrame(n) || n.type === 'label' || n.type === 'junction') return;
       var outs = model.edges.filter(function (e) {
-        var t = nodeById(e.to); return e.from === n.id && e.kind !== 'money' && t && t.type !== 'sink';
+        var t = nodeById(e.to); return e.from === n.id && e.kind !== 'money' && e.kind !== 'control' && t && t.type !== 'sink';
       });
       if (outs.length < 2 || n.outputMode === 'coproduct') return;
       var groups = {};
@@ -375,7 +382,9 @@
     var groups = {};
     Sym.PALETTE.forEach(function (p, i) { (groups[p.group] = groups[p.group] || []).push({ p: p, i: i }); });
     var html = '<div class="pal-grid"><div class="pal-item pal-tool" data-tool="connect" title="Pathway tool: click a component, then the one it flows to (or drag from the blue dot on any component)">' +
-      '<svg viewBox="-30 -10 60 20" style="width:34px;height:16px"><path d="M-26,0 L22,0" stroke="#333" stroke-width="2.5" marker-end="url(#arr)"/></svg><span>Pathway</span></div></div>';
+      '<svg viewBox="-30 -10 60 20" style="width:34px;height:16px"><path d="M-26,0 L22,0" stroke="#333" stroke-width="2.5" marker-end="url(#arr)"/></svg><span>Pathway</span></div>' +
+      '<div class="pal-item pal-tool" data-tool="control" title="Control line: click a storage, then the switch or interaction it controls. The switch reads the quantity stored; no energy or emergy flows along the line">' +
+      '<svg viewBox="-30 -10 60 20" style="width:34px;height:16px"><path d="M-26,0 L22,0" stroke="#7a3d00" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="0.1 6" marker-end="url(#arr-control)"/></svg><span>Control</span></div></div>';
     Object.keys(groups).forEach(function (g) {
       html += '<h3>' + esc(g) + '</h3><div class="pal-grid">';
       groups[g].forEach(function (o) {
@@ -405,6 +414,7 @@
     });
     svg.classList.toggle('placing', !!a);
     if (!a) hint('');
+    else if (a.tool === 'control') hint('Click the storage (or other component) to read, then the switch or interaction it controls. Esc to stop.');
     else if (a.tool === 'connect') hint('Click the component the flow comes from, then the one it goes to. Esc to stop.');
     else hint('Click on the canvas to place ' + (Sym.PALETTE[a.pal].title || Sym.PALETTE[a.pal].label) + '. Esc to cancel.');
   }
@@ -486,17 +496,18 @@
     return null;
   }
 
-  function addEdge(fromId, toId) {
+  function addEdge(fromId, toId, kind) {
     if (fromId === toId) return null;
     var from = nodeById(fromId), to = nodeById(toId);
     if (!from || !to) return null;
     if (to.type === 'source') { hint('Pathways cannot flow into a source. Draw them from the source outward.', 3500); return null; }
     if (from.type === 'export' || from.type === 'sink') { hint('Outputs and heat sinks end pathways; draw from another component.', 3500); return null; }
+    if (kind === 'control' && !hasEquationSlot(to)) { hint('A control line goes to a switch, interaction or other component with an equation.', 3500); return null; }
     checkpoint();
-    var e = { id: uid('e'), from: fromId, to: toId, kind: 'energy', energy: '', var: Eng.nextInputName(model, toId) };
+    var e = { id: uid('e'), from: fromId, to: toId, kind: kind || 'energy', energy: '', var: Eng.nextInputName(model, toId) };
     // a new branch of a split starts with half of what is left, so that the other blank branch keeps the rest
-    if (from.type === 'junction') {
-      var sib = model.edges.filter(function (x) { return x.from === fromId; });
+    if (from.type === 'junction' && kind !== 'control') {
+      var sib = model.edges.filter(function (x) { return x.from === fromId && x.kind !== 'control'; });
       if (sib.length) { e.kind = sib[0].kind; if (sib[0].unit) e.unit = sib[0].unit; if (sib[0].timeUnit) e.timeUnit = sib[0].timeUnit; }
       var open = sib.filter(function (x) { return isBlank(x.energy); })[0];
       if (open) {
@@ -581,12 +592,12 @@
       if (!evt.shiftKey) setArmed(null);
       return;
     }
-    if (armed && armed.tool === 'connect') {
+    if (armed && armed.tool) {
       var target = nodeEl ? nodeById(nodeEl.dataset.node) : nodeAt(pt);
       if (target && isFrame(target)) target = null;
       if (!target) { setArmed(null); return; }
       if (!connectFrom) { connectFrom = target.id; sel = { nodes: [target.id], edge: null }; renderCanvas(); hint('Now click the component it flows to.'); }
-      else { var e = addEdge(connectFrom, target.id); connectFrom = null; hint(e ? 'Pathway added. Click another start component, or Esc.' : ''); }
+      else { var e = addEdge(connectFrom, target.id, armed.tool === 'control' ? 'control' : null); connectFrom = null; if (e) hint((armed.tool === 'control' ? 'Control line' : 'Pathway') + ' added. Click another start component, or Esc.'); }
       return;
     }
     if (conn) {
@@ -871,7 +882,7 @@
   }
 
   function emergyOuts(n) {
-    return model.edges.filter(function (e) { var t = nodeById(e.to); return e.from === n.id && e.kind !== 'money' && t && t.type !== 'sink'; });
+    return model.edges.filter(function (e) { var t = nodeById(e.to); return e.from === n.id && e.kind !== 'money' && e.kind !== 'control' && t && t.type !== 'sink'; });
   }
 
   function outputsSection(n) {
@@ -953,21 +964,23 @@
     var a = nodeById(e.from), b = nodeById(e.to);
     var h = '<h2>Pathway</h2><p class="small">' + esc(placeName(a)) + ' → ' + esc(placeName(b)) + '</p>';
     h += field('Label', inp('label', e.label, 'placeholder="optional name"'));
-    h += field('Kind', selectBox('kind', e.kind || 'energy', [['energy', 'Energy'], ['material', 'Material'], ['information', 'Information (dashed)'], ['money', 'Money (no emergy is tracked)']]));
+    h += field('Kind', selectBox('kind', e.kind || 'energy', [['energy', 'Energy'], ['material', 'Material'], ['information', 'Information (dashed)'], ['control', 'Control (dotted; reads a value, no flow)'], ['money', 'Money (no emergy is tracked)']]));
     var fv = flowValue(e), isBranch = a && a.type === 'junction', mode = isBranch ? branchMode(e) : '';
+    if (e.kind === 'control') isBranch = false;
     if (isBranch) h += field('This branch carries', '<select data-branch="1">' + [['rest', 'What is left (J1 − J2)'], ['share', 'A share of the flow (k·J0)'], ['fixed', 'A fixed flow'], ['formula', 'A formula']].map(function (o) {
       return '<option value="' + o[0] + '"' + (o[0] === mode ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>');
     var flowInput = mode === 'share' ? field('Share, %', '<input data-share="1" inputmode="decimal" value="' + esc(parseFloat(e.energy)) + '">')
       : field('Flow', inp('energy', e.energy, 'placeholder="' + (isBlank(e.energy) && isFinite(fv) ? esc(fmt(shownFlow(e, fv))) : (isBranch ? '' : '1.2E10')) + '"' + (mode === 'rest' ? ' readonly title="Set by what is left; change the choice above to enter a flow"' : '')));
-    h += '<div class="row3">' + flowInput + field('Unit', inp('unit', e.unit || '', 'placeholder="' + esc(edgeUnit(e)) + '"')) + field('Time', timeSelect(e)) + '</div>';
+    var reads = e.kind === 'control' && a && (a.type === 'storage' || a.type === 'source' || a.type === 'junction' || a.equation);
+    if (!reads) h += '<div class="row3">' + flowInput + field('Unit', inp('unit', e.unit || '', 'placeholder="' + esc(edgeUnit(e)) + '"')) + field('Time', timeSelect(e)) + '</div>';
     h += '<div class="help" id="flowNote" style="margin:-4px 0 8px">' + flowNote(e) + '</div>';
-    if (b && b.type !== 'sink') h += '<div class="btnrow" style="margin:0 0 10px"><button data-act="split" title="Put a split point on this pathway and draw a branch from it">Split this pathway</button></div>';
+    if (b && b.type !== 'sink' && e.kind !== 'control') h += '<div class="btnrow" style="margin:0 0 10px"><button data-act="split" title="Put a split point on this pathway and draw a branch from it">Split this pathway</button></div>';
     if (showsArms(b) || hasEquationSlot(b)) {
       h += field('Name as an input to ' + esc(b.label || Sym.TYPE_NAMES[b.type]), inp('var', e.var || inputName(e), 'class="mono" style="width:80px"'),
         'Used in the equation of ' + esc(b.label || 'that component') + '. By Odum\'s convention B is the flow being worked on (from the left) and A the control (from above).');
     }
     var outs = a ? emergyOuts(a) : [];
-    if (isBranch) { /* always a split */ }
+    if (isBranch || e.kind === 'control') { /* always a split, or no flow at all */ }
     else if (a && outs.length > 1 && a.outputMode === 'custom') {
       h += field('Split group', inp('splitGroup', e.splitGroup, 'placeholder="blank = co-product"'), 'Pathways from ' + esc(a.label || 'this component') + ' with the same group split its emergy by energy.');
     } else if (a && outs.length > 1) {
@@ -983,7 +996,10 @@
     if (!r) return '';
     var v = r.edges[e.id], err = r.edgeErrors[e.id];
     if (err) return '<span class="danger">' + esc(err) + '</span>';
-    var from = nodeById(e.from) || {}, raw = isBlank(e.energy) ? '' : String(e.energy).trim(), own = ownTime(e) !== model.timeUnit;
+    var from = nodeById(e.from) || {};
+    if (e.kind === 'control') return isFinite(v) ? 'Reads ' + (from.type === 'storage' ? 'the quantity of ' : 'the flow of ') + esc(placeName(from)) + ': <b>' + esc(signalText(e)) + '</b>.' :
+      from.type === 'storage' ? 'Give ' + esc(placeName(from)) + ' a quantity.' : 'Enter the value to send, or start the line at a storage.';
+    var raw = isBlank(e.energy) ? '' : String(e.energy).trim(), own = ownTime(e) !== model.timeUnit;
     var val = '<b>' + fmt(shownFlow(e, v)) + ' ' + esc(edgeUnit(e)) + perOwnTime(e) + '</b>' + (own ? ' = <b>' + fmt(v) + ' ' + esc(edgeUnit(e)) + perTime() + '</b>' : '');
     if (!raw && !isFinite(v)) return 'A number, a share such as 25%, or a formula starting with = (e.g. =0.25*J).';
     if (!raw) return (from.type === 'source' ? 'From the amount of ' + esc(placeName(from)) : from.type === 'junction' ? 'What is left at the split' :
@@ -996,7 +1012,7 @@
   function edgeResultsHtml(e) {
     var r = results && results.edges[e.id];
     if (!r) return '';
-    if (!r.carries) return '<h4>Results</h4><p class="small muted">' + (e.kind === 'money' ? 'Money flows carry no emergy in the accounting; the emergy of purchased inputs enters through their sources (sej/$).' : 'Flows to a heat sink are degraded energy and carry no emergy.') + '</p>';
+    if (!r.carries) return '<h4>Results</h4><p class="small muted">' + (e.kind === 'control' ? 'A control line only reads a value. It draws nothing from where it starts and carries no emergy.' : e.kind === 'money' ? 'Money flows carry no emergy in the accounting; the emergy of purchased inputs enters through their sources (sej/$).' : 'Flows to a heat sink are degraded energy and carry no emergy.') + '</p>';
     return '<h4>Results</h4><div class="result-box"><div class="muted small">Emergy flow (empower)</div><div class="big">' + fmt(r.empower) + ' sej' + perTime() + '</div>' +
       '<div class="muted small" style="margin-top:6px">Transformity / UEV = emergy ÷ flow</div><div class="big" style="color:var(--tr)">' +
       (isFinite(r.transformity) ? fmt(r.transformity) + ' sej/' + esc(edgeUnit(e)) : '<span class="small muted">enter the flow to compute</span>') + '</div>' +
@@ -1140,7 +1156,7 @@
       }
       h += '<tr class="clickable" data-select-edge="' + e.id + '"><td>' + esc(placeName(a)) + '</td><td>' + esc(placeName(b)) + '</td>' +
         '<td>' + esc(e.kind || 'energy') + (b && b.type === 'sink' ? ' (heat)' : '') + '</td><td>' + br + '</td><td class="num">' + fmt(flowValue(e)) +
-        (Eng.isFormula(e.energy) ? ' <span class="muted small">(' + esc(String(e.energy).trim()) + ')</span>' : isBlank(e.energy) && isFinite(flowValue(e)) ? ' <span class="muted small">(' + (a && a.type === 'source' ? 'from source' : a && a.equation ? 'J' : 'remainder') + ')</span>' :
+        (e.kind === 'control' ? ' <span class="muted small">(value read)</span>' : Eng.isFormula(e.energy) ? ' <span class="muted small">(' + esc(String(e.energy).trim()) + ')</span>' : isBlank(e.energy) && isFinite(flowValue(e)) ? ' <span class="muted small">(' + (a && a.type === 'source' ? 'from source' : a && a.equation ? 'J' : 'remainder') + ')</span>' :
           ownTime(e) !== model.timeUnit && isFinite(flowValue(e)) ? ' <span class="muted small">(' + fmt(num(e.energy)) + ' ' + esc(edgeUnit(e)) + perOwnTime(e) + ')</span>' : '') +
         '</td><td>' + esc(edgeUnit(e)) + '</td>' +
         '<td class="num">' + (r.carries ? fmt(r.empower) : '–') + '</td><td class="num">' + (r.carries && isFinite(r.transformity) ? fmt(r.transformity) + ' sej/' + esc(edgeUnit(e)) : '–') + '</td></tr>';
@@ -1335,7 +1351,7 @@
       '<li>Each pathway into an <b>interaction</b> or <b>switch</b> is an input arm with a name, shown on the diagram (A, B, …; rename them in the inspector). Its value is the flow on that pathway.</li>' +
       '<li>Choose a function from Odum\'s <i>Systems Ecology</i> ch. 8 (multiplier k·A·B, divisor, exponential, limiting factor, threshold switch …) or write your own. Give the constants (k, T …) values. The result J becomes the flow on the output pathway if that is left blank, so its transformity follows.</li>' +
       '<li>Any pathway flow can be a formula starting with <b>=</b>, e.g. <code>=0.25*J</code> for a share of the output, using the inputs, J and constants of the component it leaves.</li>' +
-      '<li>Storages can have a quantity and a name (e.g. Q) for use in equations, such as a switch <code>if(Q &gt;= T, k*A, 0)</code>. Constants for the whole diagram go in the Diagram panel.</li>' +
+      '<li>Storages can have a quantity and a name (e.g. Q) for use in equations, such as <code>if(Q &gt;= T, k*B, 0)</code>. To show what controls a switch, use the <b>Control</b> tool: click the storage, then the switch. The dotted line is an input arm whose value is the quantity stored, e.g. <code>if(A &gt;= T, k*B, 0)</code> with A the control. It draws nothing from the storage and carries no emergy. Constants for the whole diagram go in the Diagram panel.</li>' +
       '<li>Syntax: + − * / ^, parentheses, comparisons &lt; &lt;= &gt; &gt;= == !=, and, or, not, min(), max(), exp(), ln(), log10(), sqrt(), abs(), pow(), if(condition, a, b). Write k*A*B (kAB is read as one name).</li>' +
       '<li>In emergy accounting all inputs to an interaction are required, so the output carries the emergy of all of them. A switched-off (zero) flow carries no emergy.</li></ul>' +
       '<h3>Indices</h3><p class="small">R renewable, N local nonrenewable, F = M + S purchased, U = R + N + F. EYR = U/F, ELR = (N + F)/R, ESI = EYR/ELR, %R = R/U, EIR = F/(R + N) (Brown &amp; Ulgiati 2004).</p>' +
@@ -1422,7 +1438,7 @@
       'text{font-family:Helvetica,Arial,sans-serif}.label,.sublabel,.val{paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}'+
       '.label{font-size:12.5px;font-weight:600;fill:#1b1b1b}.sublabel{font-size:10.5px;fill:#6b6f76}' +
       '.val{font-size:11px;font-weight:600;fill:#1f5fbf}.line{fill:none;stroke:#333;stroke-width:1.6}.k-information .line{stroke-dasharray:5 4}' +
-      '.k-money .line{stroke:#2e7d32;stroke-dasharray:7 4}.to-sink .line{stroke:#555;stroke-width:1.1;stroke-dasharray:3 3}' +
+      '.k-control .line{stroke:#7a3d00;stroke-width:2;stroke-linecap:round;stroke-dasharray:.1 5}.k-money .line{stroke:#2e7d32;stroke-dasharray:7 4}.to-sink .line{stroke:#555;stroke-width:1.1;stroke-dasharray:3 3}' +
       '.elabel{font-size:11.5px;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.v-energy{fill:#333}.v-emergy{fill:#1f5fbf;font-weight:600}' +
       '.glyph{font-size:15px;font-weight:700;font-family:Georgia,serif}.eqtext{font-size:11px;font-style:italic;font-family:Georgia,serif;paint-order:stroke;stroke:#fff;stroke-width:3px}' +
       '.arm{font-size:11.5px;font-weight:700;font-style:italic;fill:#7a3d00;font-family:Georgia,serif;paint-order:stroke;stroke:#fff;stroke-width:3px}' +
@@ -1553,7 +1569,7 @@
       var pi = evt.target.closest('[data-pal]');
       if (pi) { setArmed(armed && armed.pal == pi.dataset.pal ? null : { pal: +pi.dataset.pal }); return; }
       var tool = evt.target.closest('[data-tool]');
-      if (tool) { setArmed(armed && armed.tool ? null : { tool: tool.dataset.tool }); return; }
+      if (tool) { setArmed(armed && armed.tool === tool.dataset.tool ? null : { tool: tool.dataset.tool }); return; }
       if (evt.target === $('modal')) closeModal();
     });
     $('warnBadge').addEventListener('click', function () { activeTab = 'notes'; renderBottom(); });
