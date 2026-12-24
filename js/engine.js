@@ -1,6 +1,6 @@
 /*
  * Emergy Diagrammer - accounting engine
- * Copyright (C) 2026  Licensed under the GNU GPL v3 or later (see LICENSE).
+ * Copyright (c) 2026 brahamw. MIT License (see LICENSE).
  *
  * Steady-state emergy accounting by track summing (Odum 1996, ch. 6;
  * Tennenbaum 1988), with the co-product rule described by Valyi & Ortega
@@ -44,7 +44,61 @@
     if (flowsNow && Object.prototype.hasOwnProperty.call(flowsNow, e.id)) return flowsNow[e.id];
     return num(e.energy);
   }
-  function isFormula(v) { return typeof v === 'string' && /^\s*=/.test(v); }
+  /** A flow may be a formula ("=0.25*J") or a share of J ("25%"). */
+  var SHARE = /^\s*([0-9.]+(?:[eE][-+]?\d+)?)\s*%\s*$/;
+  function isFormula(v) { return typeof v === 'string' && (/^\s*=/.test(v) || SHARE.test(v)); }
+  function formulaSource(v) {
+    var m = SHARE.exec(v);
+    return m ? '(' + m[1] + '/100)*J' : String(v).replace(/^\s*=/, '');
+  }
+  function isBlank(v) { return v === null || v === undefined || String(v).trim() === ''; }
+
+  /* ------------------------------------------------------------------
+   * Time units. Everything is calculated per model.timeUnit. A number
+   * entered on a pathway or source may carry its own timeUnit (s, hr, day,
+   * yr), and is converted here. Equation results are per model.timeUnit.
+   * The generic unit "time" (Odum's textbook examples) is not converted.
+   * ------------------------------------------------------------------ */
+  var SECONDS = { s: 1, hr: 3600, day: 86400, yr: 365 * 86400 };
+  /** Multiply a rate per `unit` by this to get a rate per model.timeUnit. */
+  function timeFactor(model, unit) {
+    var to = SECONDS[model.timeUnit || 'yr'], from = SECONDS[unit];
+    return to && from ? to / from : 1;
+  }
+  function enteredFlow(model, e) { return isFormula(e.energy) ? NaN : num(e.energy) * timeFactor(model, e.timeUnit); }
+  function sourceAmount(model, n) { return num(n.amount) * timeFactor(model, n.timeUnit); }
+
+  var TIME_ALIASES = { s: 's', sec: 's', second: 's', h: 'hr', hr: 'hr', hour: 'hr', d: 'day', day: 'day', y: 'yr', yr: 'yr', year: 'yr', a: 'yr' };
+  /** "J/s" -> { unit: 'J', timeUnit: 's' }; null when the text has no time unit. */
+  function splitUnit(text) {
+    var m = /^\s*(.*\S)\s*\/\s*([A-Za-z]+)\s*$/.exec(text || '');
+    var t = m && TIME_ALIASES[m[2].toLowerCase()];
+    return t ? { unit: m[1], timeUnit: t } : null;
+  }
+
+  /** Unit of the flow on a pathway: its own, else that of what it leaves. */
+  function edgeUnit(model, e, seen) {
+    if (e.unit) return e.unit;
+    if (e.kind === 'money') return '$';
+    var f = (model.nodes || []).filter(function (n) { return n.id === e.from; })[0];
+    if (!f) return 'J';
+    if (f.type === 'source') return f.unit || 'J';
+    if (f.type !== 'storage' && f.type !== 'junction') return 'J';
+    if (f.type === 'storage' && f.unit) return f.unit;
+    seen = seen || {};
+    if (seen[f.id]) return 'J';
+    seen[f.id] = 1;
+    var into = (model.edges || []).filter(function (x) { return x.to === f.id; })[0];
+    return into ? edgeUnit(model, into, seen) : 'J';
+  }
+  function storageUnit(model, n) {
+    if (n.unit) return n.unit;
+    var edges = model.edges || [];
+    var into = edges.filter(function (e) { return e.to === n.id; })[0];
+    if (into) return edgeUnit(model, into, {});
+    var out = edges.filter(function (e) { return e.from === n.id && e.unit; })[0];
+    return out ? out.unit : 'J';
+  }
 
   /** Emergy carried by a pathway? */
   function carriesEmergy(edge, nodesById) {
@@ -59,8 +113,8 @@
   }
 
   /** Source emergy (sej per time) = amount x UEV. */
-  function sourceEmergy(node, outs) {
-    var amount = num(node.amount);
+  function sourceEmergy(node, outs, model) {
+    var amount = sourceAmount(model, node);
     if (isNaN(amount)) {
       // fall back on the energy of the pathways leaving the source
       amount = 0;
@@ -79,7 +133,7 @@
    */
   function outputItems(node, outs, warnings) {
     if (!outs.length) return [];
-    var mode = node.outputMode || 'split';
+    var mode = node.type === 'junction' ? 'split' : (node.outputMode || 'split');
     var groups = [];
     if (outs.length === 1) {
       groups = [[outs[0]]];
@@ -126,7 +180,9 @@
    * default A, B, C ... in drawing order) whose value is the flow on it.
    * Pathway flows may be numbers, formulas starting with "=" (e.g. "=0.25*J",
    * evaluated in the scope of the component the pathway leaves), or blank:
-   * a blank single output of a component with an equation takes J.
+   * a blank output takes what is left of J after the other branches. J is the
+   * equation's result; for a source, its amount; and for a junction (a plain
+   * split or merge of a pathway, Odum 1983, Fig. 8-6a, b), the sum of its inflows.
    * Storages may have a quantity (node.quantity) with a name (node.varName);
    * model.params holds constants for the whole diagram.
    * ------------------------------------------------------------------ */
@@ -158,7 +214,8 @@
   function Pending(name) { this.pending = name; }
 
   /** Resolve every pathway flow, evaluating equations in dependency order. */
-  function resolveFlows(model, warnings) {
+  function resolveFlows(model, warnings, opts) {
+    var levels = (opts && opts.stocks) || {}; // storage id -> quantity, during a simulation
     var nodes = model.nodes || [], edges = model.edges || [];
     var byId = {};
     nodes.forEach(function (n) { byId[n.id] = n; });
@@ -170,10 +227,10 @@
     var globals = Expr.parseParams(model.params || '', function () { return undefined; });
     globals.errors.forEach(function (m) { warnings.push('Diagram constants – ' + m); });
     var stocks = {};
+    function quantityOf(n) { return Object.prototype.hasOwnProperty.call(levels, n.id) ? levels[n.id] : num(n.quantity); }
     nodes.forEach(function (n) {
       if (n.varName && String(n.varName).trim()) {
-        var q = num(n.quantity);
-        stocks[String(n.varName).trim()] = isNaN(q) ? NaN : q;
+        stocks[String(n.varName).trim()] = quantityOf(n);
       }
     });
     var outerLookup = function (name) {
@@ -204,26 +261,27 @@
             return v;
           }
         }
-        if (allowJ && name === 'J') {
+        if (allowJ && (name === 'J' || (name === 'J0' && byId[nodeId] && byId[nodeId].type === 'junction'))) {
           if (nodeJ[nodeId] === undefined || isNaN(nodeJ[nodeId])) throw new Pending('J');
           return nodeJ[nodeId];
         }
-        return outerLookup(name);
+        var outer = outerLookup(name);
+        // Q on its own means the quantity of the storage a pathway leaves
+        if (outer === undefined && name === 'Q' && byId[nodeId] && byId[nodeId].type === 'storage') {
+          var own = quantityOf(byId[nodeId]);
+          if (isNaN(own)) throw new Pending('Q');
+          return own;
+        }
+        return outer;
       };
     }
 
-    var parsed = {};
-    function ast(key, src) {
-      if (!parsed[key] || parsed[key].src !== src) {
-        try { parsed[key] = { src: src, ast: Expr.parse(src) }; }
-        catch (e) { parsed[key] = { src: src, err: e.message }; }
-      }
-      return parsed[key];
-    }
+    edges.forEach(function (e) { var x = enteredFlow(model, e); if (!isNaN(x)) flows[e.id] = x; });
+    nodes.forEach(function (n) { if (n.type === 'source') { var x = sourceAmount(model, n); if (!isNaN(x)) nodeJ[n.id] = x; } });
+    if (!SECONDS[model.timeUnit || 'yr'] && nodes.concat(edges).some(function (o) { return SECONDS[o.timeUnit]; }))
+      warnings.push('Some flows have their own time unit, but the diagram uses the generic unit "time", so they were not converted. Choose s, hr, day or yr for the diagram.');
 
-    edges.forEach(function (e) { if (!isFormula(e.energy)) { var x = num(e.energy); if (!isNaN(x)) flows[e.id] = x; } });
-
-    // single emergy-carrying output (other than heat) of each component
+    // outputs (other than heat and money) of each component
     function productOuts(nid) {
       return edges.filter(function (e) {
         var t = byId[e.to];
@@ -231,13 +289,56 @@
       });
     }
 
+    function known(e) { return flows[e.id] !== undefined && !isNaN(flows[e.id]); }
+    function insOf(nid) { return edges.filter(function (e) { return e.to === nid && byId[e.from]; }); }
+    /** Pathways that share out J, when they are branches of one flow; null when they are not. */
+    function branches(n) {
+      var mode = n.type === 'junction' ? 'split' : (n.outputMode || 'split');
+      if (n.type === 'junction') return edges.filter(function (e) { return e.from === n.id && byId[e.to]; });
+      var outs = edges.filter(function (e) { return e.from === n.id && e.kind !== 'money' && byId[e.to] && !NON_FLOW_TYPES[byId[e.to].type]; });
+      // heat losses count only for a source; an equation gives useful output, after losses
+      if (n.type !== 'source') outs = outs.filter(function (e) { return byId[e.to].type !== 'sink'; });
+      if (outs.length > 1 && mode !== 'split') return null;
+      var u = n.type === 'source' ? (n.unit || 'J') : null;
+      return u && outs.some(function (e) { return e.unit && e.unit !== u; }) ? null : outs;
+    }
+    /** What a blank pathway carries: J less the other branches. undefined if not known (yet). */
+    function remainder(n, e) {
+      var J = nodeJ[n.id];
+      if (J === undefined || isNaN(J)) return undefined;
+      var br = branches(n);
+      if (!br) {
+        if (n.type === 'source') return undefined;
+        var blanks = productOuts(n.id).filter(function (o) { return isBlank(o.energy); });
+        return blanks.length === 1 && blanks[0].id === e.id ? J : undefined;
+      }
+      if (br.indexOf(e) < 0) return undefined;
+      var left = J;
+      for (var i = 0; i < br.length; i++) {
+        if (br[i] === e) continue;
+        if (isBlank(br[i].energy) && byId[br[i].to].type === 'sink') continue; // an unmeasured heat loss
+        if (!known(br[i])) return undefined;
+        left -= flows[br[i].id];
+      }
+      return left < -1e-9 * Math.abs(J) ? 0 : Math.max(0, left);
+    }
+    var hasJ = function (n) { return n && (hasEq(n) || n.type === 'source' || n.type === 'junction'); };
+
     var pendingWhy = {};
     var maxPass = nodes.length + edges.length + 3;
     for (var pass = 0; pass < maxPass; pass++) {
       var changed = false;
       nodes.forEach(function (n) {
-        if (!hasEq(n) || nodeJ[n.id] !== undefined) return;
-        var a = ast('n:' + n.id, String(n.equation));
+        if (nodeJ[n.id] !== undefined) return;
+        if (n.type === 'junction') {
+          var ins = insOf(n.id);
+          if (ins.length && ins.every(known)) {
+            nodeJ[n.id] = ins.reduce(function (a, e) { return a + flows[e.id]; }, 0); changed = true;
+          }
+          return;
+        }
+        if (!hasEq(n)) return;
+        var a = ast(String(n.equation));
         if (a.err) { nodeJ[n.id] = NaN; (nodeErr[n.id] = nodeErr[n.id] || []).push(a.err); changed = true; return; }
         try { nodeJ[n.id] = Expr.evaluate(a.ast, scopeFor(n.id, false)); changed = true; delete pendingWhy['n:' + n.id]; }
         catch (err) {
@@ -248,7 +349,7 @@
       edges.forEach(function (e) {
         if (flows[e.id] !== undefined) return;
         if (isFormula(e.energy)) {
-          var a = ast('e:' + e.id, String(e.energy).replace(/^\s*=/, ''));
+          var a = ast(formulaSource(e.energy));
           if (a.err) { flows[e.id] = NaN; edgeErr[e.id] = a.err; changed = true; return; }
           try { flows[e.id] = Expr.evaluate(a.ast, scopeFor(e.from, true)); changed = true; delete pendingWhy['e:' + e.id]; }
           catch (err) {
@@ -258,16 +359,39 @@
           return;
         }
         var from = byId[e.from];
-        if (hasEq(from) && nodeJ[from.id] !== undefined && !isNaN(nodeJ[from.id]) && String(e.energy == null ? '' : e.energy).trim() === '') {
-          var outs = productOuts(from.id).filter(function (o) { return !isFormula(o.energy) && isNaN(num(o.energy)); });
-          if (outs.length === 1 && outs[0].id === e.id) { flows[e.id] = nodeJ[from.id]; changed = true; }
+        if (hasJ(from) && isBlank(e.energy) && byId[e.to] && !(byId[e.to].type === 'sink' && from.type !== 'junction')) {
+          var rest = remainder(from, e);
+          if (rest !== undefined) { flows[e.id] = rest; changed = true; }
         }
+      });
+      // a junction whose branches are all given sets the blank pathway into it
+      if (!changed) nodes.forEach(function (n) {
+        if (changed || n.type !== 'junction' || nodeJ[n.id] !== undefined) return;
+        var outs = branches(n), ins = insOf(n.id), open = ins.filter(function (e) { return !known(e); });
+        if (!outs.length || !outs.every(known) || open.length !== 1 || !isBlank(open[0].energy) || flows[open[0].id] !== undefined) return;
+        var total = outs.reduce(function (a, e) { return a + flows[e.id]; }, 0);
+        ins.forEach(function (e) { if (e !== open[0]) total -= flows[e.id]; });
+        flows[open[0].id] = Math.max(0, total); changed = true;
       });
       if (!changed) break;
     }
 
     // report what could not be computed and check equations against entered flows
     var label = function (n) { return '"' + (n.label || n.type) + '"'; };
+    var close = function (a, b) { return Math.abs(a - b) <= 0.01 * Math.max(Math.abs(a), Math.abs(b), 1e-300); };
+    nodes.forEach(function (n) {
+      if (n.type !== 'source' && n.type !== 'junction') return;
+      var br = branches(n), J = nodeJ[n.id], what = n.type === 'source' ? 'Source ' + label(n) : 'Split ' + (n.label ? label(n) : 'point');
+      if (n.type === 'junction' && br.length && J === undefined) { warnings.push(what + ': the flow coming in is not known. Give that pathway a flow.'); return; }
+      if (!br || !br.length || J === undefined) return;
+      var open = br.filter(function (e) { return !known(e) && byId[e.to].type !== 'sink'; });
+      if (open.length) { if (n.type === 'junction' && open.length > 1) warnings.push(what + ' has ' + open.length + ' blank branches. Leave at most one blank; it takes the remainder.'); return; }
+      var sum = br.reduce(function (a, e) { return a + (known(e) ? flows[e.id] : 0); }, 0);
+      if (close(sum, J)) return;
+      if (n.type === 'source') warnings.push(what + ' supplies ' + fmt(J) + ' but the pathways leaving it carry ' + fmt(sum) + '. The source amount sets the emergy. Leave a pathway blank to give it the amount that is left.');
+      else if (sum > J) warnings.push(what + ': the branches carry ' + fmt(sum) + ', more than the ' + fmt(J) + ' coming in.');
+      else warnings.push(what + ': ' + fmt(J - sum) + ' of the ' + fmt(J) + ' coming in goes nowhere. Leave one branch blank to take the remainder.');
+    });
     nodes.forEach(function (n) {
       if (!hasEq(n)) return;
       if (nodeErr[n.id]) nodeErr[n.id].forEach(function (m) { warnings.push('Equation at ' + label(n) + ': ' + m); });
@@ -278,9 +402,14 @@
       } else {
         var outs = productOuts(n.id);
         var blanks = outs.filter(function (o) { return !isFormula(o.energy) && isNaN(num(o.energy)); });
+        var parts = branches(n);
+        if (parts && parts.length > 1 && parts.every(known)) {
+          var given = parts.reduce(function (a, e) { return a + flows[e.id]; }, 0);
+          if (given > nodeJ[n.id] && !close(given, nodeJ[n.id])) warnings.push(label(n) + ': the split outputs carry ' + fmt(given) + ', more than J = ' + fmt(nodeJ[n.id]) + '. If they are different products, mark them as co-products.');
+        }
         if (blanks.length > 1) warnings.push(label(n) + ' has an equation and ' + blanks.length + ' outputs without flows: give each a flow, or a formula such as =0.5*J.');
         if (outs.length === 1 && !isFormula(outs[0].energy) && !isNaN(num(outs[0].energy))) {
-          var entered = num(outs[0].energy), J = nodeJ[n.id];
+          var entered = enteredFlow(model, outs[0]), J = nodeJ[n.id];
           if (Math.abs(entered - J) > 0.01 * Math.max(Math.abs(J), Math.abs(entered), 1e-300))
             warnings.push('At ' + label(n) + ' the equation gives J = ' + fmt(J) + ' but the output pathway says ' + fmt(entered) + '. Clear the pathway flow to use the equation.');
         }
@@ -289,6 +418,7 @@
     edges.forEach(function (e) {
       if (edgeErr[e.id]) warnings.push('Formula on pathway from ' + label(byId[e.from] || {}) + ': ' + edgeErr[e.id]);
       else if (isFormula(e.energy) && flows[e.id] === undefined) {
+        if (pendingWhy['e:' + e.id] === 'J') pendingWhy['e:' + e.id] = 'J (the component it leaves needs an equation, or a source its amount)';
         edgeErr[e.id] = 'needs a value for ' + pendingWhy['e:' + e.id];
         warnings.push('Formula on pathway from ' + label(byId[e.from] || {}) + ' needs a value for ' + pendingWhy['e:' + e.id] + '.');
       }
@@ -297,6 +427,112 @@
     nodes.forEach(function (n) { if (hasEq(n) && nodeJ[n.id] === undefined) nodeJ[n.id] = NaN; });
     return { edges: flows, nodes: nodeJ, nodeErrors: nodeErr, edgeErrors: edgeErr, inputNames: inNames, params: paramVals, globals: globals.values };
   }
+
+  var astCache = {}, astCount = 0;
+  function ast(src) {
+    if (!Object.prototype.hasOwnProperty.call(astCache, src)) {
+      if (++astCount > 2000) { astCache = {}; astCount = 0; }
+      try { astCache[src] = { ast: Expr.parse(src) }; } catch (e) { astCache[src] = { err: e.message }; }
+    }
+    return astCache[src];
+  }
+
+  /* ------------------------------------------------------------------
+   * Storages: dQ/dt = inflows - outflows (heat losses included).
+   * ------------------------------------------------------------------ */
+
+  /** Inflow, outflow and net change of every storage, per model.timeUnit. */
+  function storageBalances(model, flows) {
+    return (model.nodes || []).filter(function (n) { return n.type === 'storage'; }).map(function (n) {
+      var unit = storageUnit(model, n);
+      var b = { id: n.id, label: n.label || n.varName || 'Storage', unit: unit, quantity: num(n.quantity), inflow: 0, outflow: 0, unknown: [], otherUnits: [] };
+      (model.edges || []).forEach(function (e) {
+        if (e.to !== n.id && e.from !== n.id) return;
+        var u = edgeUnit(model, e);
+        if (u !== unit) { if (e.kind !== 'money') b.otherUnits.push(u); return; }
+        var v = flows[e.id];
+        if (v === undefined || isNaN(v)) { b.unknown.push(e.id); return; }
+        if (e.to === n.id) b.inflow += v; else b.outflow += v;
+      });
+      b.net = b.inflow - b.outflow;
+      b.complete = !b.unknown.length && !b.otherUnits.length;
+      b.turnover = b.outflow > 0 ? b.quantity / b.outflow : NaN;
+      return b;
+    });
+  }
+
+  /**
+   * Quantities of all storages over time, by 4th-order Runge-Kutta.
+   * opts.duration and opts.dt are in model.timeUnit; dt defaults to duration/400.
+   * Returns { t:[], series:[{id,label,unit,values}], notes:[], dt } .
+   */
+  var MAX_STEPS = 5000;
+  function simulate(model, opts) {
+    opts = opts || {};
+    var duration = num(opts.duration), dt = num(opts.dt), notes = [];
+    if (!(duration > 0)) duration = 100;
+    if (!(dt > 0)) dt = duration / 400;
+    if (duration / dt > MAX_STEPS) { dt = duration / MAX_STEPS; notes.push('The time step was raised to ' + fmtSig(dt) + ' to keep the run to ' + MAX_STEPS.toLocaleString('en-US') + ' steps.'); }
+    var steps = Math.max(1, Math.round(duration / dt));
+    dt = duration / steps;
+    var stores = (model.nodes || []).filter(function (n) { return n.type === 'storage'; });
+    var warned = [];
+    var start = {};
+    stores.forEach(function (n) {
+      var q = num(n.quantity);
+      if (isNaN(q)) { q = 0; notes.push('"' + (n.label || 'Storage') + '" has no starting quantity, so it starts at 0.'); }
+      start[n.id] = q;
+    });
+    function rates(q, w) {
+      var out = {};
+      storageBalances(model, resolveFlows(model, w || [], { stocks: q }).edges).forEach(function (b) { out[b.id] = b.net; });
+      return out;
+    }
+    storageBalances(model, resolveFlows(model, warned, { stocks: start }).edges).forEach(function (b) {
+      if (b.unknown.length) notes.push('"' + b.label + '" has ' + b.unknown.length + ' pathway' + (b.unknown.length > 1 ? 's' : '') + ' without a flow (counted as zero).');
+      if (b.otherUnits.length) notes.push('"' + b.label + '" is counted in ' + b.unit + '; pathways in ' + dedupe(b.otherUnits).join(', ') + ' are left out of its balance.');
+    });
+    function run(h, count, keep) {
+      var q = Object.assign({}, start), hist = keep ? stores.map(function (n) { return [q[n.id]]; }) : null, empty = {};
+      var shift = function (k, f) { var o = {}; stores.forEach(function (n) { o[n.id] = Math.max(0, q[n.id] + f * k[n.id]); }); return o; };
+      for (var i = 1; i <= count; i++) {
+        var k1 = rates(q), k2 = rates(shift(k1, h / 2)), k3 = rates(shift(k2, h / 2)), k4 = rates(shift(k3, h));
+        var next = {}, ok = true;
+        stores.forEach(function (n, j) {
+          var id = n.id, v = q[id] + h / 6 * (k1[id] + 2 * k2[id] + 2 * k3[id] + k4[id]);
+          if (!isFinite(v)) ok = false;
+          if (v < 0) { if (empty[id] === undefined && v < -1e-9 * Math.max(1, start[id])) empty[id] = i * h; v = 0; }
+          next[id] = v;
+          if (keep && ok) hist[j].push(v);
+        });
+        if (!ok) return { failed: i * h, q: q, hist: hist, empty: empty, n: i };
+        q = next;
+      }
+      return { q: q, hist: hist, empty: empty, n: count + 1 };
+    }
+    var main = run(dt, steps, true);
+    if (main.failed) notes.push('The quantities grew without limit and the run stopped at ' + fmtSig(main.failed) + '. Check the equations or use a smaller time step.');
+    else if (stores.length && steps <= 1500) {
+      // compare with half the step; a large difference means the step is too coarse
+      var fine = run(dt / 2, steps * 2, false);
+      var off = stores.some(function (n, j) {
+        var top = Math.max.apply(null, main.hist[j].map(Math.abs));
+        return !(Math.abs(fine.q[n.id] - main.q[n.id]) <= 0.01 * Math.max(top, 1e-300));
+      });
+      if (off) notes.push('Halving the time step changes the result by more than 1%. Use a smaller step.');
+    }
+    stores.forEach(function (n) {
+      if (main.empty[n.id] !== undefined) notes.push('"' + (n.label || 'Storage') + '" ran empty at ' + fmtSig(main.empty[n.id]) + ' and is held at 0, though its outflow is still drawn. Make the outflow depend on the quantity, e.g. =k*Q.');
+    });
+    var t = [];
+    for (var i = 0; i < main.n; i++) t.push(i * dt);
+    if (main.hist) main.hist.forEach(function (h) { h.length = Math.min(h.length, main.n); });
+    var len = main.hist && main.hist.length ? Math.min.apply(null, main.hist.map(function (h) { return h.length; })) : 0;
+    t.length = Math.min(t.length, len);
+    return { t: t, dt: dt, duration: duration, notes: dedupe(notes),
+             series: stores.map(function (n, j) { return { id: n.id, label: n.label || n.varName || 'Storage', unit: storageUnit(model, n), values: main.hist[j].slice(0, len) }; }) };
+  }
+  function fmtSig(x) { return String(+x.toPrecision(3)); }
 
   /**
    * Run track summing on a model {nodes:[], edges:[]}.
@@ -339,7 +575,7 @@
     var sourceInfo = {};
 
     sources.forEach(function (s) {
-      var info = sourceEmergy(s, outsByNode[s.id]);
+      var info = sourceEmergy(s, outsByNode[s.id], model);
       sourceInfo[s.id] = info;
       if (isNaN(info.emergy)) {
         warnings.push('Source "' + (s.label || s.id) + '" needs an amount and a UEV to contribute emergy.');
@@ -393,6 +629,11 @@
     });
     var total = {};
     order.forEach(function (g) { addInto(total, groups[g]); });
+
+    storageBalances(model, resolved.edges).forEach(function (b) {
+      if (b.complete && b.inflow > 0 && b.outflow > 0 && Math.abs(b.net) > 0.01 * Math.max(b.inflow, b.outflow))
+        warnings.push('Storage "' + (b.label) + '" is not at steady state: ' + fmt(b.inflow) + ' in, ' + fmt(b.outflow) + ' out. The emergy accounting assumes steady state; see the Simulation tab for how the quantity changes.');
+    });
 
     var out = { nodes: {}, edges: {}, tracks: tracks, trackTotals: trackTotals, perSource: perSource, flows: resolved,
                 sourceInfo: sourceInfo, warnings: dedupe(warnings), trackCount: trackCount, aborted: aborted };
@@ -472,7 +713,8 @@
         if (e.to === n.id && e.kind !== 'money') { var x = results.flows ? results.flows.edges[e.id] : num(e.energy); if (!isNaN(x)) { energy += x; any = true; } }
       });
       var em = (results.nodes[n.id] || {}).empower || 0;
-      var unit = n.unit || 'J';
+      var inn = (model.edges || []).filter(function (e) { return e.to === n.id && e.kind !== 'money'; })[0];
+      var unit = n.unit || (inn ? edgeUnit(model, inn) : 'J');
       return { id: n.id, label: n.label || n.id, emergy: em, energy: any ? energy : NaN, unit: unit,
                transformity: any && energy > 0 ? em / energy : NaN,
                transformityOfTotal: any && energy > 0 ? t.U / energy : NaN };
@@ -496,13 +738,18 @@
   function describeTrack(track, model, results) {
     var byId = {};
     (model.nodes || []).forEach(function (n) { byId[n.id] = n; });
-    var name = function (id) { var n = byId[id]; return n ? (n.label || n.id) : id; };
+    var name = function (id) { var n = byId[id]; return n ? (n.label || (n.type === 'junction' ? 'split point' : n.id)) : id; };
     var src = results.sourceInfo[track.source] || {};
     var parts = [name(track.nodes[0])];
     var amt = src.emergy;
     for (var i = 1; i < track.nodes.length; i++) {
       var f = track.fracs[i - 1];
       amt *= f;
+      var via = byId[track.nodes[i]];
+      if (via && via.type === 'junction' && !via.label && i < track.nodes.length - 1) { // a plain split point needs no mention
+        if (f < 0.999999) parts.push('splits to ' + fmt(amt));
+        continue;
+      }
       if (f < 0.999999) parts.push('splits to ' + fmt(amt) + ' → ' + name(track.nodes[i]));
       else parts.push(name(track.nodes[i]));
     }
@@ -511,7 +758,9 @@
     return text;
   }
 
-  var api = { compute: compute, evaluate: evaluate, describeTrack: describeTrack, fmt: fmt, resolveFlows: resolveFlows,
+  var api = { simulate: simulate, storageBalances: storageBalances, edgeUnit: edgeUnit, storageUnit: storageUnit,
+              timeFactor: timeFactor, splitUnit: splitUnit, isFormula: isFormula, SECONDS: SECONDS,
+              compute: compute, evaluate: evaluate, describeTrack: describeTrack, fmt: fmt, resolveFlows: resolveFlows,
               inputNames: inputNames, nextInputName: nextInputName, EQUATION_TYPES: EQUATION_TYPES,
               CATEGORY_NAMES: CATEGORY_NAMES, carriesEmergy: carriesEmergy };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

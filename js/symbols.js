@@ -1,6 +1,6 @@
 /*
  * Energy Systems Language symbols, following the ARCH 751 course symbol set
- * (EmergySymbols_26). Copyright (C) 2026, GNU GPL v3 or later.
+ * (EmergySymbols_26). Copyright (c) 2026 brahamw. MIT License.
  * Every function returns SVG markup for a symbol centred on (0, 0).
  */
 (function (root) {
@@ -111,6 +111,9 @@
         '<path d="M' + (-w * 0.62) + ',' + (-h + n.h * 0.62) + ' L' + (w * 0.62) + ',' + (-h + n.h * 0.62) + '"/>' +
         '<path d="M' + (-w * 0.28) + ',' + (-h + n.h * 0.88) + ' L' + (w * 0.28) + ',' + (-h + n.h * 0.88) + '"/></g>';
     },
+    junction: function (n) {
+      return '<circle r="14" fill="transparent" stroke="none"/><circle r="' + (n.w / 2) + '" fill="' + INK + '" stroke="none"/>';
+    },
     export: function (n) {
       return '<rect class="export-hit" x="' + (-n.w / 2) + '" y="' + (-n.h / 2) + '" width="' + n.w + '" height="' + n.h + '" fill="transparent" stroke="none"/>';
     },
@@ -146,6 +149,7 @@
     { group: 'Components', type: 'consumer', w: 58, h: 62, label: 'Consumer' },
     { group: 'Components', type: 'consumer', w: 58, h: 62, label: 'People', filled: true },
     { group: 'Components', type: 'process', w: 100, h: 44, label: 'Process' },
+    { group: 'Components', type: 'junction', w: 9, h: 9, label: '', title: 'Split' },
     { group: 'Components', type: 'interaction', w: 64, h: 30, label: '' , title: 'Interaction', fn: 'multiplier' },
     { group: 'Components', type: 'switch', w: 44, h: 44, label: '', title: 'Switch', fn: 'on-above' },
     { group: 'Components', type: 'transaction', w: 36, h: 22, label: '', title: 'Transaction' },
@@ -195,7 +199,7 @@
   };
 
   var TYPE_NAMES = { source: 'Source', storage: 'Storage', producer: 'Producer', consumer: 'Consumer', process: 'Process',
-    interaction: 'Interaction', switch: 'Switch', transaction: 'Transaction', sink: 'Heat sink', export: 'Output (export)',
+    interaction: 'Interaction', switch: 'Switch', transaction: 'Transaction', junction: 'Split / merge point', sink: 'Heat sink', export: 'Output (export)',
     boundary: 'System boundary', label: 'Text label' };
 
   /* Point on the outline of node n in the direction of (tx, ty); used to attach pathways. */
@@ -207,6 +211,8 @@
     switch (n.type) {
       case 'source':
         t = Math.min(a, b); break;
+      case 'junction':
+        t = 0; break; // pathways run through the point
       case 'transaction':
         t = 1 / (Math.abs(ux) / a + Math.abs(uy) / b); break;
       case 'export': case 'sink':

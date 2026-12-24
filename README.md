@@ -33,12 +33,29 @@ see below). You can also download the repository and double-click `index.html`; 
   flow, so transformities follow. Any pathway flow may also be a formula (`=0.25*J`), and storages
   can have a named quantity (e.g. `Q`) for use in equations such as `if(Q >= T, k*A, 0)`.
   Equations are parsed by a small built-in language (`js/expr.js`); no JavaScript is evaluated.
+- **Sources and pathways**: a pathway from a source carries the source's amount. Leave its flow blank to
+  take the amount, or, with several pathways, leave one blank to take the remainder. A blank amount is
+  the sum of the pathways. If both are given and disagree, the app says so and the amount sets the emergy.
+- **Time units**: each flow and source amount can be per second, hour, day or year (or type `J/s`).
+  It is converted to the diagram's time unit, which is used in all results (1 yr = 365 days).
+  Formula results are always in the diagram's unit.
+- **Splits**: *Split this pathway* puts a split point on a pathway (Odum 1983, Fig. 8-6). A branch
+  carries a share of the flow (`25%`, k·J0), a fixed flow, a formula in `J`, or what is left (J1 − J2).
+  Emergy divides in proportion, so the transformity is the same on every branch. Flows of one kind can
+  also merge at the same symbol (Fig. 8-1a). Flow sensors that draw no energy (Fig. 8-6e) are not included.
+- **Storages over time**: a storage follows dQ/dt = inflows − outflows, including heat losses. The
+  *Simulation* tab integrates all storages together (4th-order Runge–Kutta), re-evaluating every
+  equation as quantities change, and warns when the time step is too large or a storage runs empty.
+  On a pathway leaving a storage, `Q` is its quantity, e.g. `=0.1*Q`. The emergy evaluation itself
+  assumes steady state; *Use final quantities* evaluates the diagram at the end of a run.
 - **Read**: switch the pathway labels between *Energy*, *Emergy* and *Transformity* (the three panels
   of Odum's Fig. 6.8). The *Tracks* tab lists every track reaching a selected component, in the style
   of Odum's figure legends. The *Evaluation table* tab gives the standard emergy table (R, N, M, S,
   F, U), output UEVs and the indices EYR, ELR, ESI, %R and EIR.
 - **Files**: work is autosaved in the browser; *Save*/*Open* use `.emergy.json` files that students
-  can submit; *Export* gives SVG or PNG of the diagram and CSV of the table.
+  can submit. In Chrome and Edge, *Save as…* and *Export* let you choose any folder, including a Google Drive
+  folder synced by Google Drive for desktop, and *Save* then writes to the same file. Firefox and
+  Safari save to the Downloads folder. *Export* gives SVG or PNG of the diagram and CSV of the table.
 
 All UEVs are relative to the **1.20E25 sej/yr** baseline (Brown et al. 2016). Each source has a
 converter for UEVs published with older baselines.
@@ -58,12 +75,12 @@ node tests/test_engine.js
 | file | what it is |
 |---|---|
 | `index.html`, `css/style.css` | The page. |
-| `js/engine.js` | Equation resolution, track summing, evaluation table and indices. No browser dependencies; runs in Node for the tests. |
+| `js/engine.js` | Units, equation resolution, storage simulation, track summing, evaluation table and indices. No browser dependencies; runs in Node for the tests. |
 | `js/expr.js` | Expression parser for interaction, switch and pathway equations. |
 | `js/app.js` | Editor: canvas, palette, inspector, tables, files. |
 | `js/symbols.js` | Course symbol set (shapes and source icons) and the palette. |
 | `js/uev_library.js` | UEV library, generated from the course workbook. Do not edit by hand. |
-| `js/examples.js` | Built-in examples (Odum 1996 Fig. 6.8; an interaction and threshold switch). |
+| `js/examples.js` | Built-in examples (Odum 1996 Fig. 6.8; an interaction and threshold switch; a rainwater cistern). |
 | `tools/build_uev.py` | Rebuilds the UEV library: `python tools/build_uev.py path/to/751_24_X4_UEV_Master.xlsx` (needs `openpyxl`). |
 | `tests/test_engine.js` | Engine tests (Node 16+). |
 
@@ -81,16 +98,15 @@ for storages, `quantity` and `varName`; pathways may have `var` (input name) and
 (`"=0.5*J"`); the diagram may have `params` for shared constants.
 
 Node `outputMode` is `split` (default), `coproduct`, or `custom` (pathways with the same
-`splitGroup` split; pathways with none are co-products).
+`splitGroup` split; pathways with none are co-products). A split or merge point is a node of type
+`junction`. Sources and pathways may have a `timeUnit` (`s`, `hr`, `day`, `yr`) when it differs from the
+diagram's; a pathway `energy` may also be a share (`"25%"`) or blank (the source amount, equation result
+or remainder); `sim` holds the simulation `duration` and `dt`.
 
 ## Publishing with GitHub Pages
 
 In the repository on GitHub: *Settings ▸ Pages ▸ Build and deployment ▸ Deploy from a branch*,
 branch `main`, folder `/ (root)`. The app is then served at the address above.
-
-## Planned
-
-Dynamic simulation (storages over time from the same diagrams), as in EmSim.
 
 ## References
 
@@ -103,4 +119,4 @@ Dynamic simulation (storages over time from the same diagrams), as in EmSim.
 
 ## License
 
-GPL-3.0-or-later. See `LICENSE`.
+MIT. See `LICENSE`.

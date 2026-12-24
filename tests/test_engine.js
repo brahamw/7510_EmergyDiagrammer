@@ -131,7 +131,7 @@ check('transformity of interaction output', () => near(rr.edges.p.transformity, 
 check('no warnings for a complete model', () => assert.deepStrictEqual(rr.warnings, []));
 m.nodes[3].quantity = 3000; rr = E.compute(m);
 check('switch off (Q < T): zero flow, no emergy downstream', () => { near(rr.flows.edges.y, 0, 'y'); near(rr.nodes.out.empower, 0, 'out'); });
-m = mk(); m.edges[0].energy = ''; rr = E.compute(m);
+m = mk(); m.edges[0].energy = ''; m.nodes[0].amount = ''; rr = E.compute(m);
 check('missing input is reported, not guessed', () => assert.ok(rr.warnings.some(w => /needs a value for A/.test(w)), rr.warnings.join('|')));
 m = mk(); m.edges[2].energy = 1000; rr = E.compute(m);
 check('entered flow that disagrees with the equation is flagged', () => assert.ok(rr.warnings.some(w => /equation gives J/.test(w)), rr.warnings.join('|')));
@@ -139,6 +139,79 @@ m = mk(); m.nodes[2].equation = 'kAB'; rr = E.compute(m);
 check('equation typo is reported with a suggestion', () => assert.ok(rr.warnings.some(w => /did you mean k\*A\*B/.test(w)), rr.warnings.join('|')));
 m = mk(); delete m.edges[0].var; delete m.edges[1].var; rr = E.compute(m);
 check('default input names A, B in drawing order', () => near(rr.flows.edges.p, 2000, 'p'));
+
+console.log('Sources and their pathways');
+const src = (amount, flows, extra) => ({
+  timeUnit: 'yr',
+  nodes: [Object.assign({ id: 's', type: 'source', amount, uev: 2, unit: 'J' }, extra)].concat(flows.map((f, i) => ({ id: 'p' + i, type: 'process' }))),
+  edges: flows.map((f, i) => ({ id: 'e' + i, from: 's', to: 'p' + i, energy: f }))
+});
+let q = E.compute(src(100, ['']));
+check('a blank pathway takes the source amount', () => { near(q.flows.edges.e0, 100, 'e0'); near(q.edges.e0.transformity, 2, 'tr'); });
+q = E.compute(src(100, [30, '', '20%']));
+check('one blank branch takes the remainder, % is a share', () => { near(q.flows.edges.e1, 50, 'e1'); near(q.edges.e2.empower, 40, 'e2'); assert.deepStrictEqual(q.warnings, []); });
+q = E.compute(src('', [30, 20]));
+check('a blank amount is the sum of the pathways', () => near(q.sourceInfo.s.emergy, 100, 's'));
+q = E.compute(src(100, [30, 20]));
+check('disagreement is flagged', () => assert.ok(q.warnings.some(w => /supplies 100/.test(w)), q.warnings.join('|')));
+q = E.compute(src(100, ['', ''], { outputMode: 'coproduct' }));
+check('blank co-products of a source are not guessed', () => assert.ok(isNaN(q.flows.edges.e0)));
+
+console.log('Time units');
+let tu = src(5, [''], { timeUnit: 's' });
+q = E.compute(tu);
+check('5 J/s = 5 x 31,536,000 J/yr', () => { near(q.flows.edges.e0, 5 * 31536000, 'e0'); near(q.sourceInfo.s.emergy, 10 * 31536000, 'em'); });
+tu = src(365, [1, '=J/365*0 + 100'], {}); tu.edges[0].timeUnit = 'day';
+q = E.compute(tu);
+check('pathway in J/day, formulas in the diagram unit', () => { near(q.flows.edges.e0, 365, 'e0'); near(q.flows.edges.e1, 100, 'e1'); });
+tu = src(1, [1]); tu.edges[0].timeUnit = 'hr'; tu.timeUnit = 'day';
+check('hour to day', () => near(E.compute(tu).flows.edges.e0, 24, 'e0'));
+tu.timeUnit = 'time';
+check('generic time is not converted, with a note', () => { const z = E.compute(tu); near(z.flows.edges.e0, 1, 'e0'); assert.ok(z.warnings.some(w => /generic/.test(w))); });
+check('typed units', () => {
+  assert.deepStrictEqual(E.splitUnit('J/s'), { unit: 'J', timeUnit: 's' });
+  assert.deepStrictEqual(E.splitUnit('kWh/yr'), { unit: 'kWh', timeUnit: 'yr' });
+  assert.strictEqual(E.splitUnit('J'), null); assert.strictEqual(E.splitUnit('g/m2'), null);
+});
+
+console.log('Splits (Odum 1983, Figs. 8-1a, 8-6a, 8-6b)');
+const sp = (a, b, inflow) => ({
+  nodes: [{ id: 's', type: 'source', amount: 1000, uev: 3 }, { id: 'p', type: 'process', equation: 'A/10' }, { id: 'j', type: 'junction' },
+          { id: 'x', type: 'process' }, { id: 'y', type: 'process' }],
+  edges: [{ id: 'i', from: 's', to: 'p' }, { id: 'in', from: 'p', to: 'j', energy: inflow }, { id: 'a', from: 'j', to: 'x', energy: a }, { id: 'b', from: 'j', to: 'y', energy: b }]
+});
+q = E.compute(sp(30, '', ''));
+check('8-6a: J3 = J1 - J2', () => { near(q.flows.edges.b, 70, 'b'); near(q.edges.a.empower, 900, 'a'); near(q.edges.b.empower, 2100, 'b'); });
+check('a split leaves the transformity unchanged', () => { near(q.edges.a.transformity, 30, 'a'); near(q.edges.b.transformity, 30, 'b'); near(q.edges.in.transformity, 30, 'in'); });
+q = E.compute(sp('25%', '', ''));
+check('8-6b: branch = k J0', () => { near(q.flows.edges.a, 25, 'a'); near(q.flows.edges.b, 75, 'b'); assert.deepStrictEqual(q.warnings, []); });
+check('J0 in a formula', () => near(E.compute(sp('=0.4*J0', '', '')).flows.edges.b, 60, 'b'));
+check('branches larger than the inflow are flagged', () => assert.ok(E.compute(sp(80, 70, '')).warnings.some(w => /more than the 100/.test(w))));
+check('two blank branches are flagged', () => assert.ok(E.compute(sp('', '', '')).warnings.some(w => /2 blank branches/.test(w))));
+q = sp(30, 50, ''); delete q.nodes[1].equation;
+check('known branches set a blank inflow', () => near(E.compute(q).flows.edges.in, 80, 'in'));
+q = E.compute({ nodes: [{ id: 's', type: 'source', amount: 10, uev: 1 }, { id: 't', type: 'source', amount: 5, uev: 4 }, { id: 'j', type: 'junction' }, { id: 'x', type: 'process' }],
+  edges: [{ id: 'a', from: 's', to: 'j' }, { id: 'b', from: 't', to: 'j' }, { id: 'c', from: 'j', to: 'x' }] });
+check('8-1a: merging flows add', () => { near(q.flows.edges.c, 15, 'c'); near(q.edges.c.empower, 30, 'c'); });
+
+console.log('Storages over time');
+const tank = (J, k, Q0) => ({ timeUnit: 'day', params: 'k = ' + k,
+  nodes: [{ id: 's', type: 'source', amount: J, uev: 1 }, { id: 'q', type: 'storage', quantity: Q0, label: 'Tank' }, { id: 'x', type: 'export' }],
+  edges: [{ id: 'a', from: 's', to: 'q' }, { id: 'b', from: 'q', to: 'x', energy: '=k*Q' }] });
+let bal = tank(10, 0.1, 40), sb = E.storageBalances(bal, E.compute(bal).flows.edges)[0];
+check('balance: in, out, net, turnover', () => { near(sb.inflow, 10, 'in'); near(sb.outflow, 4, 'out'); near(sb.net, 6, 'net'); near(sb.turnover, 10, 'turnover'); });
+check('not at steady state is noted', () => assert.ok(E.compute(bal).warnings.some(w => /not at steady state/.test(w))));
+let sim = E.simulate(bal, { duration: 30 });
+check('dQ/dt = J - kQ follows the exact solution', () => sim.t.forEach((t, i) => near(sim.series[0].values[i], 100 - 60 * Math.exp(-0.1 * t), 't=' + t)));
+check('no notes for a clean run', () => assert.deepStrictEqual(sim.notes, []));
+bal = tank(10, 0.1, 40); bal.edges[1].energy = 15; sim = E.simulate(bal, { duration: 20 });
+check('a fixed outflow empties the tank and stops at 0', () => { near(sim.series[0].values.slice(-1)[0], 0, 'Q'); assert.ok(sim.notes.some(w => /ran empty at 8/.test(w)), sim.notes.join('|')); });
+sim = E.simulate(tank(10, 5, 1), { duration: 100, dt: 1 });
+check('a step that is too large is reported', () => assert.ok(sim.notes.some(w => /smaller/.test(w)), sim.notes.join('|')));
+sim = E.simulate({ timeUnit: 'day', nodes: [{ id: 'q', type: 'storage', quantity: 100, label: 'a' }, { id: 'r', type: 'storage', quantity: 0, label: 'b' }],
+  edges: [{ id: 'e', from: 'q', to: 'r', energy: '=0.05*Q' }] }, { duration: 50 });
+check('transfer between storages conserves the total', () => sim.t.forEach((t, i) => near(sim.series[0].values[i] + sim.series[1].values[i], 100, 'sum')));
+{ const t0 = process.hrtime.bigint(); E.simulate(examples[1].model, { duration: 100 }); console.log('       400-step run: ' + Number(process.hrtime.bigint() - t0) / 1e6 + ' ms'); }
 
 console.log(failures ? `\n${failures} test(s) FAILED` : '\nAll tests passed');
 process.exit(failures ? 1 : 0);

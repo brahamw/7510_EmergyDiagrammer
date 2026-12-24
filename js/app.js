@@ -1,8 +1,6 @@
 /*
  * Emergy Diagrammer - editor and user interface.
- * Copyright (C) 2026  This program is free software: you can redistribute it
- * and/or modify it under the terms of the GNU General Public License, version 3
- * or (at your option) any later version. See LICENSE.
+ * Copyright (c) 2026 brahamw. MIT License (see LICENSE).
  */
 (function () {
   'use strict';
@@ -59,12 +57,27 @@
     var r = results && results.flows;
     return r ? r.edges[e.id] : num(e.energy);
   }
-  function edgeUnit(e) {
-    if (e.unit) return e.unit;
-    var f = nodeById(e.from);
-    if (f && f.type === 'source' && f.unit) return f.unit;
-    return 'J';
+  function edgeUnit(e) { return Eng.edgeUnit(model, e); }
+
+  /* Time units: results are per model.timeUnit; a pathway or source may be entered and shown in its own. */
+  var TIME_NAMES = { s: 'second', hr: 'hour', day: 'day', yr: 'year', time: 'time' };
+  function ownTime(o) { return o.timeUnit && Eng.SECONDS[o.timeUnit] && Eng.SECONDS[model.timeUnit] ? o.timeUnit : model.timeUnit; }
+  function shownFlow(o, v) { return v / Eng.timeFactor(model, o.timeUnit); }
+  function perOwnTime(o) { return '/' + ownTime(o); }
+  function timeSelect(o) {
+    var own = o.timeUnit && o.timeUnit !== model.timeUnit ? o.timeUnit : '';
+    return selectBox('timeUnit', own, [['', 'per ' + model.timeUnit]].concat(['s', 'hr', 'day', 'yr'].filter(function (u) { return u !== model.timeUnit; })
+      .map(function (u) { return [u, 'per ' + u]; })));
   }
+  /** "J/s" typed as a unit means unit J, per second. */
+  function normalizeUnit(o) {
+    var u = Eng.splitUnit(o && o.unit);
+    if (!u) return false;
+    o.unit = u.unit; o.timeUnit = u.timeUnit;
+    return true;
+  }
+  function isBlank(v) { return v == null || String(v).trim() === ''; }
+  function placeName(n) { return n ? (n.label || (n.type === 'junction' ? 'split' : Sym.TYPE_NAMES[n.type])) : '?'; }
 
   /* -------------------------------------------------------------- history */
   function snapshot() { return JSON.stringify(model); }
@@ -136,11 +149,11 @@
     var r = results && results.nodes[n.id];
     if (n.type === 'source') {
       var info = results && results.sourceInfo[n.id];
-      if (viewMode === 'energy' && isFinite(num(n.amount))) lines.push({ t: fmt(num(n.amount)) + ' ' + (n.unit || 'J') + perTime(), c: 'sublabel' });
+      if (viewMode === 'energy' && info && isFinite(info.amount)) lines.push({ t: fmt(shownFlow(n, info.amount)) + ' ' + (n.unit || 'J') + perOwnTime(n), c: 'sublabel' });
       if (viewMode === 'transformity' && isFinite(num(n.uev))) lines.push({ t: fmt(num(n.uev)) + ' ' + (n.uevUnit || 'sej/' + (n.unit || 'J')), c: 'val' });
       if (viewMode === 'emergy' && info && isFinite(info.emergy)) lines.push({ t: fmt(info.emergy) + ' sej' + perTime(), c: 'val' });
       if (viewMode === 'none' && isFinite(num(n.uev))) lines.push({ t: fmt(num(n.uev)) + ' ' + (n.uevUnit || 'sej/' + (n.unit || 'J')), c: 'sublabel' });
-    } else if (viewMode === 'emergy' && r && r.empower > 0 && n.type !== 'sink') {
+    } else if (viewMode === 'emergy' && r && r.empower > 0 && n.type !== 'sink' && n.type !== 'junction') {
       lines.push({ t: fmt(r.empower), c: 'val' });
     }
     return lines;
@@ -188,10 +201,10 @@
     var pad = 4;
     parts.push('<rect class="sel-outline" x="' + (-n.w / 2 - pad) + '" y="' + (-n.h / 2 - pad) + '" width="' + (n.w + 2 * pad) + '" height="' + (n.h + 2 * pad) + '" rx="4"/>');
     if (!frame && n.type !== 'label') {
-      var cx = n.type === 'export' ? 0 : n.w / 2 + 2;
+      var cx = n.type === 'export' ? 0 : (n.type === 'junction' ? 15 : n.w / 2 + 2);
       if (n.type !== 'export' && n.type !== 'sink') parts.push('<circle class="connector" data-connector="' + n.id + '" cx="' + cx + '" cy="0" r="6"><title>Drag to draw a pathway</title></circle>');
     }
-    if (selected && sel.nodes.length === 1) {
+    if (selected && sel.nodes.length === 1 && n.type !== 'junction') {
       parts.push('<rect class="handle" data-resize="' + n.id + '" x="' + (n.w / 2 + pad - 5) + '" y="' + (n.h / 2 + pad - 5) + '" width="10" height="10"/>');
     }
     return '<g class="node' + (frame ? ' frame' : '') + (selected ? ' selected' : '') + ' t-' + n.type + '" data-node="' + n.id + '" transform="translate(' + n.x + ',' + n.y + ')">' + parts.join('') + '</g>';
@@ -268,7 +281,8 @@
     var r = results && results.edges[e.id];
     if (viewMode === 'energy') {
       var en = flowValue(e);
-      return isFinite(en) ? fmt(en) + (edgeUnit(e) !== 'J' ? ' ' + edgeUnit(e) : '') : '';
+      var own = ownTime(e) !== model.timeUnit;
+      return isFinite(en) ? fmt(shownFlow(e, en)) + (own || edgeUnit(e) !== 'J' ? ' ' + edgeUnit(e) : '') + (own ? perOwnTime(e) : '') : '';
     }
     if (!r || !r.carries) return '';
     if (viewMode === 'emergy') return r.empower > 0 ? fmt(r.empower) : '';
@@ -298,7 +312,7 @@
       var kind = e.kind || 'energy';
       var marker = selected ? 'arr-sel' : (kind === 'money' ? 'arr-money' : (toSink ? 'arr-sink' : 'arr'));
       var parts = ['<path class="hit" d="' + g.d + '"/>',
-                   '<path class="line" d="' + g.d + '" marker-end="url(#' + marker + ')"' + (kind === 'money' && !e.bend ? '' : '') + '/>'];
+                   '<path class="line" d="' + g.d + '"' + (to && to.type === 'junction' ? '' : ' marker-end="url(#' + marker + ')"') + '/>'];
       var val = edgeValue(e);
       var L = Math.hypot(g.tan.x, g.tan.y) || 1;
       var nx = -g.tan.y / L, ny = g.tan.x / L;
@@ -328,7 +342,7 @@
   function splitTags() {
     var out = [];
     model.nodes.forEach(function (n) {
-      if (isFrame(n) || n.type === 'label') return;
+      if (isFrame(n) || n.type === 'label' || n.type === 'junction') return;
       var outs = model.edges.filter(function (e) {
         var t = nodeById(e.to); return e.from === n.id && e.kind !== 'money' && t && t.type !== 'sink';
       });
@@ -371,6 +385,7 @@
         if (p.type === 'boundary') { n = { type: 'boundary', shape: p.shape, w: 70, h: 54 }; s = 0.62; }
         if (p.type === 'label') { n = { type: 'label', w: 60, h: 20 }; }
         var inner = (Sym.SHAPES[n.type])(n);
+        if (p.type === 'junction') inner = '<path d="M-22,0 L18,0 M0,0 L16,14" fill="none" stroke="#333" stroke-width="1.8" marker-end="url(#arr)"/><circle r="4" fill="#111"/>';
         if (p.type === 'export') inner = '<path d="M-22,0 L14,0" stroke="#333" stroke-width="2" marker-end="url(#arr)"/>';
         if (p.type === 'label') inner = '<text y="5" text-anchor="middle" font-size="15" font-weight="600">Aa</text>';
         html += '<div class="pal-item" draggable="true" data-pal="' + o.i + '" title="' + esc(p.title || p.label) + '">' +
@@ -479,10 +494,41 @@
     if (from.type === 'export' || from.type === 'sink') { hint('Outputs and heat sinks end pathways; draw from another component.', 3500); return null; }
     checkpoint();
     var e = { id: uid('e'), from: fromId, to: toId, kind: 'energy', energy: '', var: Eng.nextInputName(model, toId) };
+    // a new branch of a split starts with half of what is left, so that the other blank branch keeps the rest
+    if (from.type === 'junction') {
+      var sib = model.edges.filter(function (x) { return x.from === fromId; });
+      if (sib.length) { e.kind = sib[0].kind; if (sib[0].unit) e.unit = sib[0].unit; if (sib[0].timeUnit) e.timeUnit = sib[0].timeUnit; }
+      var open = sib.filter(function (x) { return isBlank(x.energy); })[0];
+      if (open) {
+        var left = flowValue(open) / results.flows.nodes[fromId];
+        e.energy = (left > 0 && left <= 1 ? +(50 * left).toPrecision(4) : 50) + '%';
+      }
+    }
     model.edges.push(e);
     sel = { nodes: [], edge: e.id };
     update();
     return e;
+  }
+
+  /** Put a split point on a pathway and start drawing the branch from it. */
+  function splitPathway(e) {
+    var a = nodeById(e.from), b = nodeById(e.to), g = edgeGeom(e, 0);
+    if (!a || !b || !g) return;
+    checkpoint();
+    var n = { id: uid('n'), type: 'junction', x: snap(g.mid.x), y: snap(g.mid.y), w: 9, h: 9, label: '' };
+    // keep level pathways level
+    if (Math.abs(a.y - b.y) < 12 && !e.bend) n.y = Math.round(g.mid.y);
+    model.nodes.push(n);
+    var rest = { id: uid('e'), from: n.id, to: e.to, kind: e.kind, energy: '', var: e.var || inputName(e) };
+    if (e.unit) rest.unit = e.unit;
+    if (e.timeUnit) rest.timeUnit = e.timeUnit;
+    e.to = n.id; delete e.bend; delete e.var;
+    model.edges.splice(model.edges.indexOf(e) + 1, 0, rest); // keeps the order of input arms
+    setArmed({ tool: 'connect' });
+    connectFrom = n.id;
+    sel = { nodes: [n.id], edge: null };
+    update();
+    hint('Split added. Click the component the new branch goes to, or press Esc and draw it later from the blue dot.');
   }
 
   function clearSelection() { sel = { nodes: [], edge: null }; }
@@ -732,7 +778,7 @@
       field('Title', '<input data-mprop="title" value="' + esc(model.title) + '">') +
       field('Time unit of flows', '<select data-mprop="timeUnit">' + ['yr', 'day', 'hr', 's', 'time'].map(function (u) {
         return '<option' + (model.timeUnit === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select>',
-        'Flows are rates: J' + perTime() + ', kg' + perTime() + ', $' + perTime() + '. Emergy flows (empower) are in sej' + perTime() + '.') +
+        'Results are in this unit (sej' + perTime() + '). Any pathway or source can be entered in another one, such as J/s, and is converted (1 yr = 365 days).' + (model.timeUnit === 'time' ? ' "time" is generic and is never converted.' : '')) +
       field('Constants for the whole diagram', '<textarea data-mprop="params" placeholder="e.g. k = 0.002&#10;T = 20">' + esc(model.params || '') + '</textarea>',
         'Names you can use in any equation, one per line: name = value.') +
       '<h4>Baseline</h4><p class="small">UEVs in the library are relative to the <b>1.20E25 sej/yr</b> global emergy baseline (Brown et al. 2016). ' +
@@ -755,8 +801,9 @@
     if (n.type === 'source') {
       h += field('Icon', selectBox('icon', n.icon || 'generic', Object.keys(Sym.ICONS).filter(function (k) { return k !== 'people'; }).map(function (k) { return [k, Sym.ICONS[k].name]; })));
       h += '<h4>Input</h4>';
-      h += '<div class="row2">' + field('Amount' + perTime(), inp('amount', n.amount, 'inputmode="decimal" placeholder="e.g. 3.6E12"')) +
-           field('Unit', inp('unit', n.unit || 'J', 'placeholder="J, kg, $, m3"')) + '</div>';
+      h += '<div class="row3">' + field('Amount', inp('amount', n.amount, 'inputmode="decimal" placeholder="e.g. 3.6E12"')) +
+           field('Unit', inp('unit', n.unit || 'J', 'placeholder="J, kg, $"')) + field('Time', timeSelect(n)) + '</div>' +
+           '<div class="help" id="amountNote">' + amountNote(n) + '</div>';
       h += field('UEV (sej per ' + esc(n.unit || 'unit') + ')', inp('uev', n.uev, 'inputmode="decimal" placeholder="e.g. 23460"'),
             n.uevItem ? 'From library: <b>' + esc(n.uevItem) + '</b> ' + esc(n.uevUnit || '') + (n.uevRef ? ' – ' + esc(n.uevRef) : '') : '');
       h += '<div class="btnrow"><button data-act="pick-uev">Pick UEV from library…</button><button data-act="convert-uev">Convert baseline…</button></div>';
@@ -770,14 +817,17 @@
     if (n.type === 'consumer') h += check('filled', n.filled, 'Show as people (filled hexagon)');
     if (hasEquationSlot(n)) h += equationSection(n);
     if (n.type === 'storage') {
-      h += '<h4>Stock</h4><div class="row2">' + field('Quantity stored', inp('quantity', n.quantity, 'inputmode="decimal" placeholder="e.g. 5000"')) +
-        field('Name in equations', inp('varName', n.varName, 'placeholder="e.g. Q"')) + '</div>' +
-        '<div class="help" style="margin-top:-4px">Give the stock a name to use it in equations (e.g. a switch that opens when Q ≥ T).</div>';
+      h += '<h4>Stock</h4><div class="row3">' + field('Quantity now', inp('quantity', n.quantity, 'inputmode="decimal" placeholder="5000"')) +
+        field('Unit', inp('unit', n.unit, 'placeholder="' + esc(Eng.storageUnit(model, n)) + '"')) +
+        field('Name', inp('varName', n.varName, 'placeholder="e.g. Q"')) + '</div>' +
+        '<div class="help" style="margin-top:-4px">The starting quantity for a simulation. On pathways leaving this storage use Q, e.g. <code>=0.1*Q</code>; the name lets other equations use it too.</div>' +
+        '<div id="stockBalance">' + balanceHtml(n) + '</div>';
     }
     if (n.type === 'boundary') h += field('Shape', selectBox('shape', n.shape || 'box', [['house', 'House'], ['box', 'Box']]));
-    if (n.type === 'export') h += field('Unit of the output flow', inp('unit', n.unit || 'J'));
+    if (n.type === 'export') h += field('Unit of the output flow', inp('unit', n.unit || '', 'placeholder="from the pathway"'));
+    if (n.type === 'junction') h += '<p class="small muted">A plain split or merge, with no transformation (Odum 1983, Figs. 8-1a, 8-6). Flows coming in add; the branches share them out, and emergy divides in the same proportion, so the transformity does not change. Select a branch to set its share.</p><div id="junctionTable">' + junctionHtml(n) + '</div>';
     h += outputsSection(n);
-    h += '<h4>Size</h4><div class="row2">' + field('Width', inp('w', n.w, 'inputmode="numeric"')) + field('Height', inp('h', n.h, 'inputmode="numeric"')) + '</div>';
+    if (n.type !== 'junction') h += '<h4>Size</h4><div class="row2">' + field('Width', inp('w', n.w, 'inputmode="numeric"')) + field('Height', inp('h', n.h, 'inputmode="numeric"')) + '</div>';
     h += '<div id="nodeResults">' + nodeResultsHtml(n) + '</div>';
     h += '<div class="btnrow" style="margin-top:14px"><button data-act="duplicate">Duplicate</button><button data-act="delete" class="danger">Delete</button></div>';
     return h;
@@ -826,7 +876,7 @@
 
   function outputsSection(n) {
     var outs = emergyOuts(n);
-    if (outs.length < 2) return '';
+    if (outs.length < 2 || n.type === 'junction') return '';
     var mode = n.outputMode || 'split';
     var h = '<h4>Outputs (' + outs.length + ' pathways)</h4>';
     h += field('How emergy leaves this component', selectBox('outputMode', mode, [
@@ -839,7 +889,7 @@
     if (mode === 'custom') {
       h += '<table class="small" style="width:100%">' + outs.map(function (e) {
         var t = nodeById(e.to);
-        return '<tr><td>→ ' + esc(t.label || Sym.TYPE_NAMES[t.type]) + ' <span class="muted">(' + (isFinite(num(e.energy)) ? fmt(num(e.energy)) : 'no energy') + ')</span></td>' +
+        return '<tr><td>→ ' + esc(t.label || Sym.TYPE_NAMES[t.type]) + ' <span class="muted">(' + (isFinite(flowValue(e)) ? fmt(flowValue(e)) : 'no energy') + ')</span></td>' +
           '<td style="width:70px"><input data-edgeprop="splitGroup" data-eid="' + e.id + '" value="' + esc(e.splitGroup || '') + '" placeholder="co-prod."></td></tr>';
       }).join('') + '</table>';
     }
@@ -865,21 +915,60 @@
     return h + '</div>';
   }
 
+  function amountNote(n) {
+    var info = results && results.sourceInfo[n.id];
+    if (!info || !isFinite(info.amount)) return 'Leave blank to use the sum of the pathways leaving this source.';
+    if (!isFinite(num(n.amount))) return 'Sum of its pathways: <b>' + fmt(shownFlow(n, info.amount)) + ' ' + esc(n.unit || 'J') + perOwnTime(n) + '</b>.';
+    return ownTime(n) !== model.timeUnit ? '= <b>' + fmt(info.amount) + ' ' + esc(n.unit || 'J') + perTime() + '</b>' : '';
+  }
+
+  function balanceHtml(n) {
+    if (!results || !results.flows) return '';
+    var b = Eng.storageBalances(model, results.flows.edges).filter(function (x) { return x.id === n.id; })[0];
+    if (!b) return '';
+    var u = ' ' + esc(b.unit) + perTime(), row = function (k, v) { return '<tr><td>' + k + '</td><td>' + v + '</td></tr>'; };
+    return '<div class="result-box"><div class="muted small">At this quantity</div><table>' + row('Inflow', fmt(b.inflow) + u) + row('Outflow, with heat losses', fmt(b.outflow) + u) +
+      row('<b>Net change</b>', '<b>' + (b.net > 0 ? '+' : '') + fmt(b.net) + u + '</b>') + (isFinite(b.turnover) ? row('Turnover time, Q ÷ outflow', fmt(b.turnover) + ' ' + model.timeUnit) : '') + '</table>' +
+      (b.unknown.length ? '<div class="small muted">' + b.unknown.length + ' pathway' + (b.unknown.length > 1 ? 's have' : ' has') + ' no flow and ' + (b.unknown.length > 1 ? 'are' : 'is') + ' left out.</div>' : '') +
+      (b.otherUnits.length ? '<div class="small muted">Pathways in ' + esc(b.otherUnits.join(', ')) + ' are left out.</div>' : '') +
+      '<div class="btnrow"><button data-act="show-simulation">Show over time</button></div></div>';
+  }
+
+  function junctionHtml(n) {
+    var line = function (e, other, sign) {
+      var v = flowValue(e);
+      return '<tr class="clickable" data-select-edge="' + e.id + '"><td>' + sign + ' ' + esc(placeName(nodeById(other))) + '</td><td>' + (isFinite(v) ? fmt(shownFlow(e, v)) + ' ' + esc(edgeUnit(e)) + perOwnTime(e) : '<span class="muted">no flow</span>') + '</td></tr>';
+    };
+    return '<div class="result-box"><table>' + model.edges.filter(function (e) { return e.to === n.id; }).map(function (e) { return line(e, e.from, 'from'); }).join('') +
+      model.edges.filter(function (e) { return e.from === n.id; }).map(function (e) { return line(e, e.to, '→'); }).join('') + '</table></div>';
+  }
+
+  /** How a branch is set: remainder, share, fixed or formula. */
+  function branchMode(e) {
+    var t = isBlank(e.energy) ? '' : String(e.energy).trim();
+    return !t ? 'rest' : /%$/.test(t) ? 'share' : /^=/.test(t) ? 'formula' : 'fixed';
+  }
+
   function edgeInspector(e) {
     var a = nodeById(e.from), b = nodeById(e.to);
-    var h = '<h2>Pathway</h2><p class="small">' + esc(a ? a.label || Sym.TYPE_NAMES[a.type] : '?') + ' → ' + esc(b ? b.label || Sym.TYPE_NAMES[b.type] : '?') + '</p>';
+    var h = '<h2>Pathway</h2><p class="small">' + esc(placeName(a)) + ' → ' + esc(placeName(b)) + '</p>';
     h += field('Label', inp('label', e.label, 'placeholder="optional name"'));
     h += field('Kind', selectBox('kind', e.kind || 'energy', [['energy', 'Energy'], ['material', 'Material'], ['information', 'Information (dashed)'], ['money', 'Money (no emergy is tracked)']]));
-    var fv = flowValue(e), fromEq = a && a.equation && String(e.energy == null ? '' : e.energy).trim() === '' && isFinite(fv);
-    h += '<div class="row2">' + field('Flow' + perTime(), inp('energy', e.energy, 'placeholder="' + (fromEq ? esc(fmt(fv)) + ' (equation)' : 'e.g. 1.2E10 or =0.5*J') + '"')) +
-         field('Unit', inp('unit', e.unit || '', 'placeholder="' + esc(edgeUnit(e)) + '"')) + '</div>';
+    var fv = flowValue(e), isBranch = a && a.type === 'junction', mode = isBranch ? branchMode(e) : '';
+    if (isBranch) h += field('This branch carries', '<select data-branch="1">' + [['rest', 'What is left (J1 − J2)'], ['share', 'A share of the flow (k·J0)'], ['fixed', 'A fixed flow'], ['formula', 'A formula']].map(function (o) {
+      return '<option value="' + o[0] + '"' + (o[0] === mode ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>');
+    var flowInput = mode === 'share' ? field('Share, %', '<input data-share="1" inputmode="decimal" value="' + esc(parseFloat(e.energy)) + '">')
+      : field('Flow', inp('energy', e.energy, 'placeholder="' + (isBlank(e.energy) && isFinite(fv) ? esc(fmt(shownFlow(e, fv))) : (isBranch ? '' : '1.2E10')) + '"' + (mode === 'rest' ? ' readonly title="Set by what is left; change the choice above to enter a flow"' : '')));
+    h += '<div class="row3">' + flowInput + field('Unit', inp('unit', e.unit || '', 'placeholder="' + esc(edgeUnit(e)) + '"')) + field('Time', timeSelect(e)) + '</div>';
     h += '<div class="help" id="flowNote" style="margin:-4px 0 8px">' + flowNote(e) + '</div>';
+    if (b && b.type !== 'sink') h += '<div class="btnrow" style="margin:0 0 10px"><button data-act="split" title="Put a split point on this pathway and draw a branch from it">Split this pathway</button></div>';
     if (showsArms(b) || hasEquationSlot(b)) {
       h += field('Name as an input to ' + esc(b.label || Sym.TYPE_NAMES[b.type]), inp('var', e.var || inputName(e), 'class="mono" style="width:80px"'),
         'Used in the equation of ' + esc(b.label || 'that component') + '. By Odum\'s convention B is the flow being worked on (from the left) and A the control (from above).');
     }
     var outs = a ? emergyOuts(a) : [];
-    if (a && outs.length > 1 && a.outputMode === 'custom') {
+    if (isBranch) { /* always a split */ }
+    else if (a && outs.length > 1 && a.outputMode === 'custom') {
       h += field('Split group', inp('splitGroup', e.splitGroup, 'placeholder="blank = co-product"'), 'Pathways from ' + esc(a.label || 'this component') + ' with the same group split its emergy by energy.');
     } else if (a && outs.length > 1) {
       h += '<p class="small muted">' + esc(a.label || 'The start component') + ' has ' + outs.length + ' outputs treated as ' + ((a.outputMode || 'split') === 'split' ? 'a split' : 'co-products') + '. Change this on the component.</p>';
@@ -894,11 +983,14 @@
     if (!r) return '';
     var v = r.edges[e.id], err = r.edgeErrors[e.id];
     if (err) return '<span class="danger">' + esc(err) + '</span>';
-    var raw = String(e.energy == null ? '' : e.energy).trim();
-    if (/^=/.test(raw)) return 'Formula gives <b>' + fmt(v) + '</b>. It can use J and the inputs and constants of the component it leaves.';
-    if (!raw && isFinite(v)) return 'Set by the equation of ' + esc((nodeById(e.from) || {}).label || 'the component it leaves') + ': <b>' + fmt(v) + '</b>.';
-    if (!raw) return 'A number, or a formula starting with = (e.g. =0.25*J).';
-    return '';
+    var from = nodeById(e.from) || {}, raw = isBlank(e.energy) ? '' : String(e.energy).trim(), own = ownTime(e) !== model.timeUnit;
+    var val = '<b>' + fmt(shownFlow(e, v)) + ' ' + esc(edgeUnit(e)) + perOwnTime(e) + '</b>' + (own ? ' = <b>' + fmt(v) + ' ' + esc(edgeUnit(e)) + perTime() + '</b>' : '');
+    if (!raw && !isFinite(v)) return 'A number, a share such as 25%, or a formula starting with = (e.g. =0.25*J).';
+    if (!raw) return (from.type === 'source' ? 'From the amount of ' + esc(placeName(from)) : from.type === 'junction' ? 'What is left at the split' :
+      from.equation ? 'From the equation of ' + esc(placeName(from)) : 'From the split it feeds') + ': ' + val + '.';
+    if (/^=/.test(raw)) return 'Formula gives ' + val + '. It can use J and the inputs and constants of the component it leaves' + (from.type === 'storage' ? ', and Q' : '') + (own ? '; its result is per ' + TIME_NAMES[model.timeUnit] : '') + '.';
+    if (/%$/.test(raw)) return 'Gives ' + val + '.';
+    return own && isFinite(v) ? val : '';
   }
 
   function edgeResultsHtml(e) {
@@ -914,6 +1006,11 @@
   function refreshInspectorResults() {
     var eq = document.getElementById('eqResult');
     if (eq && sel.nodes.length === 1) eq.innerHTML = eqResultHtml(nodeById(sel.nodes[0]));
+    var one = sel.nodes.length === 1 ? nodeById(sel.nodes[0]) : null;
+    [['amountNote', amountNote], ['stockBalance', balanceHtml], ['junctionTable', junctionHtml]].forEach(function (p) {
+      var box = document.getElementById(p[0]);
+      if (box && one) box.innerHTML = p[1](one);
+    });
     var fn = document.getElementById('flowNote');
     if (fn && sel.edge) fn.innerHTML = flowNote(edgeById(sel.edge));
     document.querySelectorAll('#inspector table.arms td.num').forEach(function (td, i) {
@@ -936,6 +1033,17 @@
       if (ee) ee[t.dataset.edgeprop] = t.dataset.edgeprop === 'var' ? t.value.replace(/[^A-Za-z0-9_]/g, '') : t.value;
       update({ keepInspector: true }); return;
     }
+    if (t.dataset.branch || t.dataset.share) {
+      var be = edgeById(sel.edge);
+      if (!be) return;
+      if (t.dataset.share) { be.energy = (isFinite(num(t.value)) ? Math.max(0, num(t.value)) : 0) + '%'; update({ keepInspector: true }); return; }
+      var now = flowValue(be), whole = (results.flows.nodes || {})[be.from];
+      if (t.value === 'share') be.energy = (isFinite(now) && whole > 0 && now < whole ? +(100 * now / whole).toPrecision(4) : 50) + '%';
+      else if (t.value === 'fixed') be.energy = isFinite(now) ? +shownFlow(be, now).toPrecision(6) : 0;
+      else if (t.value === 'formula') be.energy = '=0.5*J';
+      else be.energy = '';
+      update(); return;
+    }
     var prop = t.dataset.prop;
     if (!prop) return;
     var obj = sel.edge ? edgeById(sel.edge) : nodeById(sel.nodes[0]);
@@ -955,7 +1063,10 @@
     update({ keepInspector: !structural });
   }
   function onInspectorFocus(evt) { if (evt.target.matches('input,select,textarea')) pendingSnap = snapshot(); }
-  function onInspectorChange() {
+  function onInspectorChange(evt) {
+    if (evt && evt.target.dataset && evt.target.dataset.prop === 'unit') {
+      if (normalizeUnit(sel.edge ? edgeById(sel.edge) : nodeById(sel.nodes[0]))) update();
+    }
     if (pendingSnap && pendingSnap !== snapshot()) { undoStack.push(pendingSnap); redoStack = []; }
     pendingSnap = snapshot();
   }
@@ -971,6 +1082,7 @@
     if (activeTab === 'evaluation') body.innerHTML = evaluationHtml();
     else if (activeTab === 'pathways') body.innerHTML = pathwaysHtml();
     else if (activeTab === 'tracks') body.innerHTML = tracksHtml();
+    else if (activeTab === 'simulation') renderSimulation(body);
     else body.innerHTML = notesHtml();
   }
 
@@ -1023,12 +1135,13 @@
       var a = nodeById(e.from), b = nodeById(e.to), r = results.edges[e.id] || {};
       var outs = a ? emergyOuts(a) : [], br = '';
       if (outs.length > 1 && r.carries) {
-        var m = a.outputMode || 'split';
+        var m = a.type === 'junction' ? 'split' : a.outputMode || 'split';
         br = m === 'split' ? 'split' : (m === 'coproduct' ? 'co-product' : (e.splitGroup ? 'split ' + e.splitGroup : 'co-product'));
       }
-      h += '<tr class="clickable" data-select-edge="' + e.id + '"><td>' + esc(a ? a.label || Sym.TYPE_NAMES[a.type] : '?') + '</td><td>' + esc(b ? b.label || Sym.TYPE_NAMES[b.type] : '?') + '</td>' +
+      h += '<tr class="clickable" data-select-edge="' + e.id + '"><td>' + esc(placeName(a)) + '</td><td>' + esc(placeName(b)) + '</td>' +
         '<td>' + esc(e.kind || 'energy') + (b && b.type === 'sink' ? ' (heat)' : '') + '</td><td>' + br + '</td><td class="num">' + fmt(flowValue(e)) +
-        (/^\s*=/.test(String(e.energy || '')) ? ' <span class="muted small">(' + esc(String(e.energy).trim()) + ')</span>' : (a && a.equation && String(e.energy == null ? '' : e.energy).trim() === '' && isFinite(flowValue(e)) ? ' <span class="muted small">(J)</span>' : '')) +
+        (Eng.isFormula(e.energy) ? ' <span class="muted small">(' + esc(String(e.energy).trim()) + ')</span>' : isBlank(e.energy) && isFinite(flowValue(e)) ? ' <span class="muted small">(' + (a && a.type === 'source' ? 'from source' : a && a.equation ? 'J' : 'remainder') + ')</span>' :
+          ownTime(e) !== model.timeUnit && isFinite(flowValue(e)) ? ' <span class="muted small">(' + fmt(num(e.energy)) + ' ' + esc(edgeUnit(e)) + perOwnTime(e) + ')</span>' : '') +
         '</td><td>' + esc(edgeUnit(e)) + '</td>' +
         '<td class="num">' + (r.carries ? fmt(r.empower) : '–') + '</td><td class="num">' + (r.carries && isFinite(r.transformity) ? fmt(r.transformity) + ' sej/' + esc(edgeUnit(e)) : '–') + '</td></tr>';
     });
@@ -1064,6 +1177,92 @@
     return '<div class="eval-grid"><div><label class="small muted">Notes about this diagram (saved with it)</label><textarea id="notesArea" style="min-height:150px">' + esc(model.notes || '') + '</textarea></div>' +
       '<div>' + (w.length ? '<b class="small">Checks</b><ul class="warnings small">' + w.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '<p class="small muted">No problems found in the accounting.</p>') +
       (results && results.trackCount ? '<p class="small muted">' + results.trackCount.toLocaleString() + ' track steps evaluated.</p>' : '') + '</div></div>';
+  }
+
+  /* ----------------------------------------------------------- simulation */
+  // one fixed colour per storage, in drawing order; a ninth and later storage is grey but still labelled
+  var SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+  var simResult = null;
+
+  function renderSimulation(body) {
+    var opts = model.sim || {};
+    var stores = model.nodes.filter(function (n) { return n.type === 'storage'; });
+    if (!stores.length) { simResult = null; body.innerHTML = '<p class="muted">Add a storage to see its quantity change over time. Each storage follows dQ/dt = inflows − outflows, starting from its quantity.</p>'; return; }
+    var s = simResult = Eng.simulate(model, { duration: opts.duration, dt: opts.dt });
+    var tu = model.timeUnit;
+    var h = '<div class="sim-bar"><label>Run for <input data-sim="duration" inputmode="decimal" value="' + esc(opts.duration == null ? '' : opts.duration) + '" placeholder="100"> ' + tu + '</label>' +
+      '<label>Time step <input data-sim="dt" inputmode="decimal" value="' + esc(opts.dt == null ? '' : opts.dt) + '" placeholder="' + esc(+s.dt.toPrecision(3)) + '"> ' + tu + '</label>' +
+      '<button data-act="sim-final" title="Set each storage to the quantity it has at the end of the run, so the evaluation uses those flows">Use final quantities</button>' +
+      '<button data-act="sim-csv">Save as CSV</button></div>';
+    if (s.notes.length) h += '<ul class="warnings small">' + s.notes.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    var groups = [], byUnit = {};
+    s.series.forEach(function (x, i) {
+      x.color = SERIES[i] || '#8a8f98';
+      if (!byUnit[x.unit]) groups.push(byUnit[x.unit] = { unit: x.unit, series: [] });
+      byUnit[x.unit].series.push(x);
+    });
+    h += '<div class="sim-charts">' + groups.map(function (g, i) { return '<div class="chart" data-chart="' + i + '"></div>'; }).join('') + '</div>';
+    var last = s.t.length - 1, rows = 20, picks = [];
+    for (var k = 0; k <= rows; k++) { var at = Math.round(last * k / rows); if (picks.indexOf(at) < 0) picks.push(at); }
+    h += '<details><summary>Table of values</summary><table class="data sim-table"><thead><tr><th class="num">Time (' + tu + ')</th>' + s.series.map(function (x) { return '<th class="num">' + esc(x.label) + ' (' + esc(x.unit) + ')</th>'; }).join('') + '</tr></thead><tbody>' +
+      picks.map(function (p) { return '<tr><td class="num">' + fmt(s.t[p]) + '</td>' + s.series.map(function (x) { return '<td class="num">' + fmt(x.values[p]) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></details>' +
+      '<p class="small muted">Each storage follows dQ/dt = inflows − outflows, with every equation re-evaluated as the quantities change. Rate constants are per ' + TIME_NAMES[tu] + '. The emergy evaluation is separate: it assumes steady state and uses the flows at the quantities entered on the diagram.</p>';
+    body.innerHTML = h;
+    groups.forEach(function (g, i) { drawChart(body.querySelector('[data-chart="' + i + '"]'), s.t, g); });
+  }
+
+  function niceTicks(max, count) {
+    if (!(max > 0)) max = 1;
+    var raw = max / count, p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p;
+    var step = (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p, out = [];
+    for (var i = 0; i * step <= max * 1.0001; i++) out.push(+(i * step).toPrecision(10));
+    if (out[out.length - 1] < max * 0.9999) out.push(+(out.length * step).toPrecision(10));
+    return out;
+  }
+
+  function drawChart(el, t, g) {
+    var W = Math.max(320, el.clientWidth || 600), H = Math.max(150, Math.min(280, $('tabBody').clientHeight - 62)), m = { l: 62, r: 120, t: 26, b: 34 };
+    var tMax = t[t.length - 1] || 1, top = 0;
+    g.series.forEach(function (s) { s.values.forEach(function (v) { if (v > top) top = v; }); });
+    var yt = niceTicks(top, 4), yMax = yt[yt.length - 1], xt = niceTicks(tMax, 6).filter(function (v) { return v <= tMax * 1.0001; });
+    var X = function (v) { return m.l + v / tMax * (W - m.l - m.r); }, Y = function (v) { return H - m.b - v / yMax * (H - m.t - m.b); };
+    var h = '<svg width="' + W + '" height="' + H + '" role="img" aria-label="Quantity stored over time, in ' + esc(g.unit) + '">' +
+      '<text class="c-title" x="0" y="14">Quantity stored (' + esc(g.unit) + ')</text>';
+    yt.forEach(function (v) { h += '<line class="c-grid" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(v) + '" y2="' + Y(v) + '"/><text class="c-tick" x="' + (m.l - 7) + '" y="' + (Y(v) + 4) + '" text-anchor="end">' + fmt(v) + '</text>'; });
+    xt.forEach(function (v) { h += '<text class="c-tick" x="' + X(v) + '" y="' + (H - m.b + 16) + '" text-anchor="middle">' + fmt(v) + '</text>'; });
+    h += '<text class="c-tick" x="' + (W - m.r) + '" y="' + (H - 3) + '" text-anchor="end">Time (' + model.timeUnit + ')</text>';
+    var ends = g.series.map(function (s) { return { s: s, y: Y(s.values[s.values.length - 1]) }; }).sort(function (a, b) { return a.y - b.y; });
+    for (var i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
+    var over = ends.length ? ends[ends.length - 1].y - (H - m.b) : 0;
+    if (over > 0) ends.forEach(function (e) { e.y -= over; });
+    g.series.forEach(function (s) {
+      h += '<path d="' + s.values.map(function (v, i) { return (i ? 'L' : 'M') + X(t[i]).toFixed(1) + ',' + Y(v).toFixed(1); }).join('') + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round"/>';
+    });
+    ends.forEach(function (e) {
+      var name = e.s.label.replace(/\n/g, ' ');
+      h += '<line x1="' + (W - m.r + 5) + '" x2="' + (W - m.r + 15) + '" y1="' + e.y + '" y2="' + e.y + '" stroke="' + e.s.color + '" stroke-width="2"/><text class="c-name" x="' + (W - m.r + 19) + '" y="' + (e.y + 4) + '">' + esc(name.length > 16 ? name.slice(0, 15) + '…' : name) + '</text>';
+    });
+    h += '<g class="c-cross" visibility="hidden"><line y1="' + m.t + '" y2="' + (H - m.b) + '"/></g><rect x="' + m.l + '" y="' + m.t + '" width="' + (W - m.l - m.r) + '" height="' + (H - m.t - m.b) + '" fill="transparent" class="c-hit"/></svg><div class="c-tip" hidden></div>';
+    el.innerHTML = h;
+    var cross = el.querySelector('.c-cross'), tip = el.querySelector('.c-tip'), hit = el.querySelector('.c-hit');
+    hit.addEventListener('pointermove', function (evt) {
+      var x = evt.clientX - el.getBoundingClientRect().left;
+      var k = Math.max(0, Math.min(t.length - 1, Math.round((x - m.l) / (W - m.l - m.r) * (t.length - 1))));
+      cross.setAttribute('visibility', 'visible');
+      cross.setAttribute('transform', 'translate(' + X(t[k]) + ',0)');
+      tip.innerHTML = '<div class="muted">' + fmt(t[k]) + ' ' + esc(model.timeUnit) + '</div>' + g.series.map(function (s) { return '<div><i style="background:' + s.color + '"></i><b>' + fmt(s.values[k]) + '</b> ' + esc(s.label) + '</div>'; }).join('');
+      tip.hidden = false;
+      var left = X(t[k]) + 12;
+      if (left + tip.offsetWidth > W) left = X(t[k]) - tip.offsetWidth - 12;
+      tip.style.left = left + 'px'; tip.style.top = m.t + 'px';
+    });
+    hit.addEventListener('pointerleave', function () { cross.setAttribute('visibility', 'hidden'); tip.hidden = true; });
+  }
+
+  function simulationCSV() {
+    var s = simResult, q = function (v) { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+    return [['Time (' + model.timeUnit + ')'].concat(s.series.map(function (x) { return x.label + ' (' + x.unit + ')'; })).map(q).join(',')]
+      .concat(s.t.map(function (t, i) { return [+t.toPrecision(8)].concat(s.series.map(function (x) { return x.values[i]; })).join(','); })).join('\r\n');
   }
 
   /* --------------------------------------------------------------- modals */
@@ -1124,6 +1323,14 @@
       '<li>Emergy is found by <b>track summing</b> (Odum 1996, ch. 6): each source is followed along every pathway until it leaves the system or reaches a component it already passed through (feedback is not counted twice). Where co-products of one process meet again, only the largest contribution is counted. Money pathways and flows to heat sinks carry no emergy.</li>' +
       '<li>Mark sun, wind, rain and similar inputs as <b>global renewable co-products</b>: they are driven by the same planetary processes, so only the largest is counted.</li>' +
       '<li>Switch the view between <b>Energy</b>, <b>Emergy</b> and <b>Transformity</b> to see the three diagrams of Odum\'s Fig. 6.8 (a, b, c). The <b>Tracks</b> tab explains each value.</li></ul>' +
+      '<h3>Sources, units and splits</h3><ul>' +
+      '<li>A <b>source</b> has an amount and a UEV; the <b>pathway</b> leaving it carries that amount. Leave the pathway flow blank and it takes the source amount. With several pathways, enter all but one and the blank one takes the remainder. If the source amount is blank, it is the sum of its pathways. If both are given and disagree, a note appears and the source amount sets the emergy.</li>' +
+      '<li><b>Time units</b>: each flow can be per second, hour, day or year (or type a unit such as <code>J/s</code>). It is converted to the time unit of the diagram, which is used in all tables and results. Formula results are always in the diagram\'s unit.</li>' +
+      '<li><b>Splits</b>: select a pathway and choose <i>Split this pathway</i>, or place the Split symbol. Set each branch to a share of the flow (k·J0), a fixed flow, a formula, or what is left (J1 − J2) (Odum 1983, Fig. 8-6). Pathways of one kind can also merge at the same symbol.</li></ul>' +
+      '<h3>Storages over time</h3><ul>' +
+      '<li>A storage changes by dQ/dt = inflows − outflows. Select it to see the net change at its present quantity, and open the <b>Simulation</b> tab to see it over time.</li>' +
+      '<li>Make outflows depend on the quantity, e.g. <code>=0.1*Q</code>, and the storage finds its own steady level. A fixed outflow makes it grow or empty without end.</li>' +
+      '<li>The emergy evaluation assumes steady state. Choose <i>Use final quantities</i> after a run that has levelled off, to evaluate the diagram there.</li></ul>' +
       '<h3>Interactions, switches and equations</h3><ul>' +
       '<li>Each pathway into an <b>interaction</b> or <b>switch</b> is an input arm with a name, shown on the diagram (A, B, …; rename them in the inspector). Its value is the flow on that pathway.</li>' +
       '<li>Choose a function from Odum\'s <i>Systems Ecology</i> ch. 8 (multiplier k·A·B, divisor, exponential, limiting factor, threshold switch …) or write your own. Give the constants (k, T …) values. The result J becomes the flow on the output pathway if that is left blank, so its transformity follows.</li>' +
@@ -1132,7 +1339,7 @@
       '<li>Syntax: + − * / ^, parentheses, comparisons &lt; &lt;= &gt; &gt;= == !=, and, or, not, min(), max(), exp(), ln(), log10(), sqrt(), abs(), pow(), if(condition, a, b). Write k*A*B (kAB is read as one name).</li>' +
       '<li>In emergy accounting all inputs to an interaction are required, so the output carries the emergy of all of them. A switched-off (zero) flow carries no emergy.</li></ul>' +
       '<h3>Indices</h3><p class="small">R renewable, N local nonrenewable, F = M + S purchased, U = R + N + F. EYR = U/F, ELR = (N + F)/R, ESI = EYR/ELR, %R = R/U, EIR = F/(R + N) (Brown &amp; Ulgiati 2004).</p>' +
-      '<h3>Files</h3><p class="small">Work is kept in this browser automatically. <b>Save</b> downloads a .json file you can submit or reopen with <b>Open</b>. <b>Export</b> makes an SVG or PNG of the diagram and a CSV of the evaluation table.</p>');
+      '<h3>Files</h3><p class="small">Work is kept in this browser automatically. In Chrome and Edge, <b>Save as…</b> lets you choose any folder, and <b>Save</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) then writes to the same file. To save to Google Drive, install Google Drive for desktop and choose its folder. Firefox and Safari save to the Downloads folder instead. <b>Export</b> makes an SVG or PNG of the diagram and a CSV of the evaluation table.</p>');
   }
 
   /* ---------------------------------------------------------------- files */
@@ -1142,13 +1349,59 @@
     document.body.appendChild(a); a.click();
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
+  /* Browsers with the File System Access API (Chrome, Edge) can save to any folder, including
+     a Google Drive folder synced by Drive for desktop. Others download to the Downloads folder. */
+  var fileHandle = null; // the file this diagram was opened from or saved to
+  var FILE_TYPES = {
+    json: { description: 'Emergy diagram', accept: { 'application/json': ['.json'] } },
+    svg: { description: 'SVG image', accept: { 'image/svg+xml': ['.svg'] } },
+    png: { description: 'PNG image', accept: { 'image/png': ['.png'] } },
+    csv: { description: 'CSV table', accept: { 'text/csv': ['.csv'] } }
+  };
+  function writeFile(handle, data) {
+    return handle.createWritable().then(function (w) { return Promise.resolve(data).then(function (d) { return w.write(d); }).then(function () { return w.close(); }); });
+  }
+  /** Ask where to save, then write. makeBlob may return a promise; the picker must come first, straight from the click. */
+  function saveAs(name, type, makeBlob) {
+    var fallback = function () { return Promise.resolve(makeBlob()).then(function (b) { download(name, b); hint('Saved to your Downloads folder as ' + name, 4000); return null; }); };
+    if (!window.showSaveFilePicker) return fallback();
+    return window.showSaveFilePicker({ id: 'emergy', suggestedName: name, types: [FILE_TYPES[type]] }).then(function (h) {
+      return writeFile(h, makeBlob()).then(function () { hint('Saved ' + h.name, 3000); return h; });
+    }, function (err) {
+      if (err && err.name === 'AbortError') return null; // cancelled
+      return fallback();
+    }).catch(function (err) { alert('Could not save the file: ' + err.message); return null; });
+  }
+  function modelBlob() { return new Blob([JSON.stringify(model, null, 1)], { type: 'application/json' }); }
+  function saveModelAs() {
+    var m = model;
+    return saveAs(safeName() + '.emergy.json', 'json', modelBlob).then(function (h) { if (h && model === m) fileHandle = h; });
+  }
+  function saveModel() {
+    if (!fileHandle) return saveModelAs();
+    var h = fileHandle;
+    return writeFile(h, modelBlob()).then(function () { hint('Saved ' + h.name, 2500); }, function (err) {
+      alert('Could not save to ' + h.name + ' (' + err.message + '). Use Save as… to choose a place.');
+    });
+  }
+  function openModel() {
+    if (!window.showOpenFilePicker) { $('fileInput').click(); return; }
+    window.showOpenFilePicker({ id: 'emergy', types: [FILE_TYPES.json] }).then(function (hs) {
+      return hs[0].getFile().then(function (f) { return f.text(); }).then(function (text) { loadModel(JSON.parse(text)); fileHandle = hs[0]; });
+    }).catch(function (err) {
+      if (err.name === 'AbortError') return;
+      if (err.name === 'SecurityError') $('fileInput').click();
+      else alert('Could not open this file: ' + err.message);
+    });
+  }
   function safeName() { return (model.title || 'diagram').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '_') || 'diagram'; }
 
   function loadModel(m, keepView) {
     if (!m || !Array.isArray(m.nodes)) throw new Error('This file is not an Emergy Diagrammer diagram.');
     m.edges = m.edges || [];
     m.nodes.forEach(function (n) { n.w = n.w || 50; n.h = n.h || 40; n.x = +n.x || 0; n.y = +n.y || 0; });
-    model = m;
+    m.nodes.concat(m.edges).forEach(normalizeUnit);
+    model = m; fileHandle = null;
     if (!model.timeUnit) model.timeUnit = 'yr';
     clearSelection(); undoStack = []; redoStack = [];
     update();
@@ -1182,19 +1435,21 @@
     return { svg: out, w: w, h: h };
   }
 
-  function exportPNG() {
-    var s = exportSVG(true);
-    var img = new Image();
-    var scale = 2;
-    img.onload = function () {
-      var c = document.createElement('canvas');
-      c.width = Math.ceil(s.w * scale); c.height = Math.ceil(s.h * scale);
-      var ctx = c.getContext('2d');
-      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(img, 0, 0, c.width, c.height);
-      c.toBlob(function (b) { download(safeName() + '.png', b); });
-    };
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.svg);
+  function pngBlob() {
+    var s = exportSVG(true), scale = 2;
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        var c = document.createElement('canvas');
+        c.width = Math.ceil(s.w * scale); c.height = Math.ceil(s.h * scale);
+        var ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(resolve);
+      };
+      img.onerror = function () { reject(new Error('the image could not be drawn')); };
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.svg);
+    });
   }
 
   function exportCSV() {
@@ -1213,7 +1468,7 @@
       ev.exports.forEach(function (x) { lines.push([x.label, x.energy, x.unit, x.emergy, x.transformity, x.transformityOfTotal].map(q).join(',')); });
     }
     lines.push('', 'Baseline,1.20E25 sej/yr (Brown et al. 2016)');
-    download(safeName() + '_evaluation.csv', new Blob([lines.join('\r\n')], { type: 'text/csv' }));
+    saveAs(safeName() + '_evaluation.csv', 'csv', function () { return new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv' }); });
   }
 
   /* --------------------------------------------------------------- wiring */
@@ -1221,11 +1476,13 @@
     switch (act) {
       case 'new':
         if (model.nodes.length && !confirm('Start a new diagram? Unsaved changes to this one will be lost (use Save first to keep a copy).')) return;
-        checkpoint(); model = blankModel(); clearSelection(); update(); view = { x: 40, y: 20, k: 1 }; applyView(); break;
-      case 'open': $('fileInput').click(); break;
-      case 'save': download(safeName() + '.emergy.json', new Blob([JSON.stringify(model, null, 1)], { type: 'application/json' })); break;
-      case 'export-svg': download(safeName() + '.svg', new Blob([exportSVG().svg], { type: 'image/svg+xml' })); break;
-      case 'export-png': exportPNG(); break;
+        checkpoint(); model = blankModel(); fileHandle = null; clearSelection(); update(); view = { x: 40, y: 20, k: 1 }; applyView(); break;
+      case 'open': openModel(); break;
+      case 'save': saveModel(); break;
+      case 'save-as': saveModelAs(); break;
+      case 'split': { var se = edgeById(sel.edge); if (se) splitPathway(se); break; }
+      case 'export-svg': saveAs(safeName() + '.svg', 'svg', function () { return new Blob([exportSVG().svg], { type: 'image/svg+xml' }); }); break;
+      case 'export-png': saveAs(safeName() + '.png', 'png', pngBlob); break;
       case 'export-csv': exportCSV(); break;
       case 'undo': undo(); break;
       case 'redo': redo(); break;
@@ -1249,6 +1506,15 @@
         checkpoint(); var f = e.from; e.from = e.to; e.to = f; update(); break;
       }
       case 'straighten': { var e2 = edgeById(sel.edge); if (e2 && e2.bend) { checkpoint(); delete e2.bend; update(); } break; }
+      case 'show-simulation': activeTab = 'simulation'; $('bottom').classList.remove('collapsed'); renderBottom(); break;
+      case 'sim-csv': if (simResult) saveAs(safeName() + '_simulation.csv', 'csv', function () { return new Blob(['\ufeff' + simulationCSV()], { type: 'text/csv' }); }); break;
+      case 'sim-final':
+        if (simResult && simResult.t.length) {
+          checkpoint();
+          simResult.series.forEach(function (x) { nodeById(x.id).quantity = +x.values[x.values.length - 1].toPrecision(6); });
+          update(); hint('Storages set to their final quantities. Undo to go back.', 3500);
+        }
+        break;
       case 'show-tracks': activeTab = 'tracks'; $('bottom').classList.remove('collapsed'); renderBottom(); break;
     }
   }
@@ -1329,7 +1595,13 @@
     $('modelTitle').addEventListener('change', onInspectorChange);
     $('tabBody').addEventListener('input', function (e) { if (e.target.id === 'notesArea') { model.notes = e.target.value; autosave(); } });
     $('tabBody').addEventListener('focusin', function (e) { if (e.target.id === 'notesArea') pendingSnap = snapshot(); });
-    $('tabBody').addEventListener('change', onInspectorChange);
+    $('tabBody').addEventListener('change', function (e) {
+      var k = e.target.dataset.sim;
+      if (!k) { onInspectorChange(); return; }
+      checkpoint(); model.sim = model.sim || {};
+      if (num(e.target.value) > 0) model.sim[k] = num(e.target.value); else delete model.sim[k];
+      update({ keepInspector: true });
+    });
 
     $('fileInput').addEventListener('change', function (evt) {
       var f = evt.target.files[0];
@@ -1345,12 +1617,12 @@
     document.addEventListener('keydown', function (evt) {
       var typing = evt.target.matches('input, textarea, select');
       if (evt.key === 'Escape') { if (!$('modal').hidden) closeModal(); setArmed(null); layers.overlay.innerHTML = ''; drag = null; return; }
-      if (typing) return;
       var ctrl = evt.ctrlKey || evt.metaKey;
+      if (typing && !(ctrl && evt.key.toLowerCase() === 's')) return;
       if (ctrl && evt.key.toLowerCase() === 'z') { evt.preventDefault(); evt.shiftKey ? redo() : undo(); }
       else if (ctrl && evt.key.toLowerCase() === 'y') { evt.preventDefault(); redo(); }
       else if (ctrl && evt.key.toLowerCase() === 'd') { evt.preventDefault(); duplicateSelection(); }
-      else if (ctrl && evt.key.toLowerCase() === 's') { evt.preventDefault(); onAction('save'); }
+      else if (ctrl && evt.key.toLowerCase() === 's') { evt.preventDefault(); onAction(evt.shiftKey ? 'save-as' : 'save'); }
       else if (evt.key === 'Delete' || evt.key === 'Backspace') { evt.preventDefault(); deleteSelection(); }
       else if (evt.key.indexOf('Arrow') === 0 && sel.nodes.length) {
         evt.preventDefault();
@@ -1362,7 +1634,7 @@
         update({ keepInspector: true });
       }
     });
-    window.addEventListener('resize', applyView);
+    window.addEventListener('resize', function () { applyView(); if (activeTab === 'simulation') renderBottom(); });
 
     document.querySelectorAll('#viewMode button').forEach(function (b) { b.classList.toggle('on', b.dataset.view === viewMode); });
 

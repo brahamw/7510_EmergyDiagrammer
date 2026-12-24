@@ -1,6 +1,6 @@
 /*
  * Emergy Diagrammer - small, safe expression language for pathway equations.
- * Copyright (C) 2026, GNU GPL v3 or later.
+ * Copyright (c) 2026 brahamw. MIT License.
  *
  * Syntax:  numbers (1.5, 3.6E12), names (A, B, k, Q1, T_min), + - * / ^,
  *          comparisons < <= > >= == !=, and && or ||, not !, parentheses,

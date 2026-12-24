@@ -1,5 +1,5 @@
 /*
- * Built-in example diagrams. Copyright (C) 2026, GNU GPL v3 or later.
+ * Built-in example diagrams. Copyright (c) 2026 brahamw. MIT License.
  * Kept as JavaScript (not .json) so the app also works when index.html is
  * opened straight from disk.
  */
@@ -63,15 +63,15 @@
         notes: 'Illustrative numbers (per m2 per day). Sunlight (A) and nutrients (B) interact in a multiplier, J = k*A*B ' +
                '(Odum, Systems Ecology, Fig. 8-1e), building a stock of biomass Q. A switch harvests the stock only while Q is ' +
                'at or above the threshold T (Fig. 8-1i). Try changing the quantity of Q below 4000, or k, and watch the flows, ' +
-               'emergy and transformities change.',
-        timeUnit: 'day',
+               'emergy and transformities change. With Q = 1000, the Simulation tab shows the stock growing until harvest begins.',
+        timeUnit: 'day', params: 'T = 4000',
         nodes: [
           { id: 'bd', type: 'boundary', shape: 'box', x: 430, y: 260, w: 560, h: 300, label: '' },
           { id: 'sun', type: 'source', icon: 'sun', x: 250, y: 40, w: 56, h: 56, label: 'Sun', amount: 1e6, unit: 'J', uev: 1, uevUnit: 'sej/J', uevRef: 'Odum, 1996', category: 'R', globalRenewable: true },
           { id: 'nut', type: 'source', icon: 'generic', x: 70, y: 260, w: 56, h: 56, label: 'Nutrients', amount: 50, unit: 'g', uev: 2.797e10, uevUnit: 'sej/g', uevRef: 'Campbell & Ohrt, 2009 (phosphorus)', category: 'N' },
           { id: 'x', type: 'interaction', x: 250, y: 260, w: 64, h: 30, label: '', fn: 'multiplier', equation: 'k*A*B', params: 'k = 4E-5' },
           { id: 'q', type: 'storage', x: 420, y: 250, w: 64, h: 64, label: 'Biomass', quantity: 5000, varName: 'Q' },
-          { id: 'sw', type: 'switch', x: 580, y: 260, w: 44, h: 44, label: 'Harvest', fn: 'on-above', equation: 'if(Q >= T, h*A, 0)', params: 'T = 4000\nh = 1' },
+          { id: 'sw', type: 'switch', x: 580, y: 260, w: 44, h: 44, label: 'Harvest', fn: 'on-above', equation: 'if(Q >= T, h*A, 0)', params: 'h = 1' },
           { id: 'y', type: 'export', x: 770, y: 260, w: 40, h: 28, label: 'Yield' },
           { id: 'hs', type: 'sink', x: 420, y: 440, w: 34, h: 28, label: '' }
         ],
@@ -79,10 +79,40 @@
           { id: 'a', from: 'sun', to: 'x', kind: 'energy', energy: 1e6, var: 'A' },
           { id: 'b', from: 'nut', to: 'x', kind: 'material', energy: 50, unit: 'g', var: 'B' },
           { id: 'p', from: 'x', to: 'q', kind: 'energy', energy: '', var: 'A' },
-          { id: 'r', from: 'q', to: 'sw', kind: 'energy', energy: 1500, var: 'A' },
+          { id: 'r', from: 'q', to: 'sw', kind: 'energy', energy: '=if(Q >= T, 0.3*Q, 0)', var: 'A' },
           { id: 'o', from: 'sw', to: 'y', kind: 'energy', energy: '' },
           { id: 'h1', from: 'x', to: 'hs', kind: 'energy', energy: '' },
-          { id: 'h2', from: 'q', to: 'hs', kind: 'energy', energy: '=2000 - 1500' }
+          { id: 'h2', from: 'q', to: 'hs', kind: 'energy', energy: '=0.1*Q' }
+        ]
+      }
+    },
+    {
+      key: 'cistern',
+      title: 'Rainwater cistern – split pathway, time units and a storage over time',
+      model: {
+        format: 'emergy-diagram', version: 1,
+        title: 'Rainwater cistern',
+        notes: 'Illustrative numbers. Rain on a roof is entered per year (365 m3/yr) and the diagram works per day (1 m3/day). ' +
+               'The pathway splits: 80% goes to the cistern and the rest runs off (Odum, Systems Ecology, Fig. 8-6). ' +
+               'Use and leakage depend on the quantity stored, so the cistern fills until outflow equals inflow, at 0.8/0.1 = 8 m3. ' +
+               'Open the Simulation tab to see it, then choose "Use final quantities" to evaluate emergy at steady state. ' +
+               'UEV of rain: 1.16E11 sej/m3 = 23,460 sej/J (chemical potential) x 4.94E6 J/m3.',
+        timeUnit: 'day', sim: { duration: 60 },
+        nodes: [
+          { id: 'bd', type: 'boundary', shape: 'box', x: 440, y: 230, w: 540, h: 330, label: 'Roof and cistern' },
+          { id: 'rain', type: 'source', icon: 'rain', x: 80, y: 200, w: 56, h: 56, label: 'Rain', amount: 365, timeUnit: 'yr', unit: 'm3', uev: 1.16e+11, uevUnit: 'sej/m3', uevRef: 'Odum 1996, Campbell 2003a, Campbell 2009 (rain, chemical), x 4.94E6 J/m3', category: 'R', globalRenewable: true },
+          { id: 'j', type: 'junction', x: 280, y: 200, w: 9, h: 9, label: '' },
+          { id: 'q', type: 'storage', x: 440, y: 200, w: 76, h: 76, label: 'Cistern', quantity: 2, varName: 'Q' },
+          { id: 'use', type: 'export', x: 790, y: 200, w: 40, h: 28, label: 'Water use' },
+          { id: 'run', type: 'export', x: 790, y: 330, w: 40, h: 28, label: 'Runoff' },
+          { id: 'hs', type: 'sink', x: 440, y: 440, w: 34, h: 28, label: 'Leakage' }
+        ],
+        edges: [
+          { id: 'a', from: 'rain', to: 'j', kind: 'material', energy: '' },
+          { id: 'b', from: 'j', to: 'q', kind: 'material', energy: '80%' },
+          { id: 'c', from: 'j', to: 'run', kind: 'material', energy: '', bend: { x: 470, y: 325 } },
+          { id: 'd', from: 'q', to: 'use', kind: 'material', energy: '=0.08*Q' },
+          { id: 'e', from: 'q', to: 'hs', kind: 'material', energy: '=0.02*Q' }
         ]
       }
     }
