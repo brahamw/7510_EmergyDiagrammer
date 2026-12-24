@@ -1355,7 +1355,7 @@
       '<li>Syntax: + − * / ^, parentheses, comparisons &lt; &lt;= &gt; &gt;= == !=, and, or, not, min(), max(), exp(), ln(), log10(), sqrt(), abs(), pow(), if(condition, a, b). Write k*A*B (kAB is read as one name).</li>' +
       '<li>In emergy accounting all inputs to an interaction are required, so the output carries the emergy of all of them. A switched-off (zero) flow carries no emergy.</li></ul>' +
       '<h3>Indices</h3><p class="small">R renewable, N local nonrenewable, F = M + S purchased, U = R + N + F. EYR = U/F, ELR = (N + F)/R, ESI = EYR/ELR, %R = R/U, EIR = F/(R + N) (Brown &amp; Ulgiati 2004).</p>' +
-      '<h3>Files</h3><p class="small">Work is kept in this browser automatically. In Chrome and Edge, <b>Save as…</b> lets you choose any folder, and <b>Save</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) then writes to the same file. To save to Google Drive, install Google Drive for desktop and choose its folder. Firefox and Safari save to the Downloads folder instead. <b>Export</b> makes an SVG or PNG of the diagram and a CSV of the evaluation table.</p>');
+      '<h3>Files</h3><p class="small">Work is kept in this browser automatically. In Chrome and Edge, <b>Save as…</b> lets you choose any folder, and <b>Save</b> (<kbd>Ctrl</kbd>+<kbd>S</kbd>) then writes to the same file. To save to Google Drive, install Google Drive for desktop and choose its folder. Brave, Firefox and Safari use the browser\'s download setting instead; <b>Save as…</b> explains how to be asked for the folder. <b>Export</b> makes an SVG or PNG of the diagram and a CSV of the evaluation table.</p>');
   }
 
   /* ---------------------------------------------------------------- files */
@@ -1366,7 +1366,8 @@
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
   /* Browsers with the File System Access API (Chrome, Edge) can save to any folder, including
-     a Google Drive folder synced by Drive for desktop. Others download to the Downloads folder. */
+     a Google Drive folder synced by Drive for desktop. Brave (which turns the API off), Firefox and
+     Safari download instead; there the browser's own download setting decides whether to ask for a folder. */
   var fileHandle = null; // the file this diagram was opened from or saved to
   var FILE_TYPES = {
     json: { description: 'Emergy diagram', accept: { 'application/json': ['.json'] } },
@@ -1379,7 +1380,7 @@
   }
   /** Ask where to save, then write. makeBlob may return a promise; the picker must come first, straight from the click. */
   function saveAs(name, type, makeBlob) {
-    var fallback = function () { return Promise.resolve(makeBlob()).then(function (b) { download(name, b); hint('Saved to your Downloads folder as ' + name, 4000); return null; }); };
+    var fallback = function () { return Promise.resolve(makeBlob()).then(function (b) { download(name, b); hint('Downloaded ' + name + '. To choose the folder, see Save as…', 4500); return null; }); };
     if (!window.showSaveFilePicker) return fallback();
     return window.showSaveFilePicker({ id: 'emergy', suggestedName: name, types: [FILE_TYPES[type]] }).then(function (h) {
       return writeFile(h, makeBlob()).then(function () { hint('Saved ' + h.name, 3000); return h; });
@@ -1389,12 +1390,31 @@
     }).catch(function (err) { alert('Could not save the file: ' + err.message); return null; });
   }
   function modelBlob() { return new Blob([JSON.stringify(model, null, 1)], { type: 'application/json' }); }
+  /** Save as, in browsers that do not let a page open a folder dialog. */
+  function saveAsHelp() {
+    var brave = !!navigator.brave, firefox = /Firefox/.test(navigator.userAgent);
+    var ask = brave ? 'Open <code>brave://settings/downloads</code> and turn on <b>Ask where to save each file before downloading</b>.'
+      : firefox ? 'Open <b>Settings ▸ General ▸ Files and Applications</b> and choose <b>Always ask you where to save files</b>.'
+      : 'In your browser\'s download settings, turn on asking where to save each file.';
+    openModal('Save as',
+      field('File name', '<input id="saveName" spellcheck="false" value="' + esc(safeName()) + '">', 'Saved as a .emergy.json file.') +
+      '<div class="btnrow"><button data-act="save-named">Save</button></div>' +
+      '<h3>Choosing the folder</h3><p class="small">' + (brave ? 'Brave does' : 'This browser does') + ' not let a web page open a folder dialog, so files go wherever your browser puts downloads. To be asked each time:</p>' +
+      '<p class="small">' + ask + ' You can then pick any folder, including a Google Drive folder if Google Drive for desktop is installed.</p>' +
+      '<p class="small muted">' + (brave ? 'Or, to let Save update the same file each time as in Chrome and Edge, enable <code>brave://flags/#file-system-access-api</code> and restart Brave.' : 'In Chrome and Edge the folder dialog opens directly, and Save updates the same file each time.') + '</p>');
+    setTimeout(function () { var i = $('saveName'); if (i) { i.focus(); i.select(); } }, 30);
+  }
+  function saveNamed() {
+    var name = $('saveName').value.replace(/\.emergy\.json$|\.json$/i, '').replace(/[\\/:*?"<>|]+/g, '').trim() || safeName();
+    closeModal(); download(name + '.emergy.json', modelBlob()); hint('Saved ' + name + '.emergy.json', 3000);
+  }
   function saveModelAs() {
+    if (!window.showSaveFilePicker) { saveAsHelp(); return Promise.resolve(); }
     var m = model;
     return saveAs(safeName() + '.emergy.json', 'json', modelBlob).then(function (h) { if (h && model === m) fileHandle = h; });
   }
   function saveModel() {
-    if (!fileHandle) return saveModelAs();
+    if (!fileHandle) return window.showSaveFilePicker ? saveModelAs() : saveAs(safeName() + '.emergy.json', 'json', modelBlob);
     var h = fileHandle;
     return writeFile(h, modelBlob()).then(function () { hint('Saved ' + h.name, 2500); }, function (err) {
       alert('Could not save to ' + h.name + ' (' + err.message + '). Use Save as… to choose a place.');
@@ -1496,6 +1516,7 @@
       case 'open': openModel(); break;
       case 'save': saveModel(); break;
       case 'save-as': saveModelAs(); break;
+      case 'save-named': saveNamed(); break;
       case 'split': { var se = edgeById(sel.edge); if (se) splitPathway(se); break; }
       case 'export-svg': saveAs(safeName() + '.svg', 'svg', function () { return new Blob([exportSVG().svg], { type: 'image/svg+xml' }); }); break;
       case 'export-png': saveAs(safeName() + '.png', 'png', pngBlob); break;
@@ -1633,6 +1654,7 @@
     document.addEventListener('keydown', function (evt) {
       var typing = evt.target.matches('input, textarea, select');
       if (evt.key === 'Escape') { if (!$('modal').hidden) closeModal(); setArmed(null); layers.overlay.innerHTML = ''; drag = null; return; }
+      if (evt.key === 'Enter' && evt.target.id === 'saveName') { evt.preventDefault(); saveNamed(); return; }
       var ctrl = evt.ctrlKey || evt.metaKey;
       if (typing && !(ctrl && evt.key.toLowerCase() === 's')) return;
       if (ctrl && evt.key.toLowerCase() === 'z') { evt.preventDefault(); evt.shiftKey ? redo() : undo(); }

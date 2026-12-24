@@ -56,8 +56,9 @@ see below). You can also download the repository and double-click `index.html`; 
   F, U), output UEVs and the indices EYR, ELR, ESI, %R and EIR.
 - **Files**: work is autosaved in the browser; *Save*/*Open* use `.emergy.json` files that students
   can submit. In Chrome and Edge, *Save as…* and *Export* let you choose any folder, including a Google Drive
-  folder synced by Google Drive for desktop, and *Save* then writes to the same file. Firefox and
-  Safari save to the Downloads folder. *Export* gives SVG or PNG of the diagram and CSV of the table.
+  folder synced by Google Drive for desktop, and *Save* then writes to the same file. Brave, Firefox
+  and Safari do not allow this; files follow the browser's download setting, which can be set to ask
+  for a folder each time (*Save as…* explains how). *Export* gives SVG or PNG of the diagram and CSV of the table.
 
 All UEVs are relative to the **1.20E25 sej/yr** baseline (Brown et al. 2016). Each source has a
 converter for UEVs published with older baselines.
