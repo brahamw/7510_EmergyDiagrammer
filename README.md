@@ -72,6 +72,23 @@ see below). You can also download the repository and double-click `index.html`; 
 All UEVs are relative to the **1.20E25 sej/yr** baseline (Brown et al. 2016). Each source has a
 converter for UEVs published with older baselines.
 
+## Emergy Accounting
+
+`accounting.html` is a second page for the emergy accounts of a whole building. It replaces the course workbook
+and uses the same UEV library (`js/uev_library.js`) as the Diagrammer.
+
+- **Inputs, Energy, Construction**: each value is entered once. Energy by source is divided among end uses;
+  construction is mass × UEV ÷ life, with a list of building contents.
+- **Summary tables**: *Categories* and *Site, Shelter, Setting*, in the format used in emergy research. Both are
+  added up from the same inputs, so their totals agree. Click a row to see its calculation.
+- **Different buildings**: start from a house, office, school or other building. Inputs, formulas, table sections, energy
+  sources and construction groups can be changed, added or removed.
+- **UEVs**: from the library, entered for the project, or a weighted mix such as a regional grid.
+- **Ellis House** is the example, with the workbook's values. Its *Review* page lists inconsistencies in the workbook; each
+  correction can be applied or taken back. Rows agree with the workbook within 0.2%: library UEVs are
+  rounded to four figures, and rain is 23,460 sej/J there and 23,500 in the workbook. Unlike the workbook, all energy rows refer to note 12.
+- **Files**: `.accounting.json`; *Export to Excel* writes both tables with formulas, the numbered notes and the UEVs.
+
 ## Test case
 
 Odum (1996), *Environmental Accounting*, Figure 6.8, pp. 100–101 is built in (Examples menu) and
@@ -84,6 +101,7 @@ about one step late because they hold Q for the first step (and RENEW and 2SOURC
 
 ```
 node tests/test_engine.js
+node tests/test_accounting.js
 ```
 
 ## Files
@@ -96,6 +114,10 @@ node tests/test_engine.js
 | `js/app.js` | Editor: canvas, palette, inspector, tables, files. |
 | `js/symbols.js` | Course symbol set (shapes and source icons) and the palette. |
 | `js/uev_library.js` | UEV library, generated from the course workbook. Do not edit by hand. |
+| `accounting.html`, `css/accounting.css`, `js/accounting_app.js` | The accounting page. |
+| `js/accounting_engine.js` | Accounting calculations; runs in Node. |
+| `js/accounting_models.js`, `js/accounting_data.js` | The Ellis House and the blank buildings made from it. |
+| `js/accounting_export.js`, `js/xlsx_min.js` | Excel export, without a library. |
 | `js/examples.js` | Built-in examples (Odum 1996 Fig. 6.8; an interaction and threshold switch; a rainwater cistern; RENEW, NONRENEW, 2SOURCE and PREYPRED). |
 | `tools/build_uev.py` | Rebuilds the UEV library: `python tools/build_uev.py path/to/751_24_X4_UEV_Master.xlsx` (needs `openpyxl`). |
 | `tests/test_engine.js` | Engine tests (Node 16+). |

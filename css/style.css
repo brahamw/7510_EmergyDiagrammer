@@ -29,6 +29,8 @@ textarea { resize: vertical; min-height: 70px; }
 /* top bar */
 .topbar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: #fff; flex-wrap: wrap; }
 .brand { font-weight: 700; color: var(--navy); letter-spacing: .2px; white-space: nowrap; }
+.tool-link { color: var(--accent); text-decoration: none; }
+.tool-link:hover { text-decoration: underline; }
 .title-input { width: 280px; border-color: transparent; font-weight: 600; }
 .title-input:hover { border-color: var(--line); }
 .toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-left: auto; }

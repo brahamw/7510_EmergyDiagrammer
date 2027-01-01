@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emergy Accounting</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/accounting.css">
+</head>
+<body class="acc">
+<header class="topbar">
+  <nav class="tools" aria-label="Tools"><a href="index.html">Diagrammer</a><a href="accounting.html" aria-current="page">Accounting</a></nav>
+  <input id="title" class="title-input" type="text" spellcheck="false" aria-label="Building name">
+  <div class="toolbar">
+    <button data-act="new">New</button>
+    <button data-act="open">Open</button>
+    <button data-act="save" title="Save this accounting file (Ctrl+S)">Save</button>
+    <button data-act="excel" title="Both summary tables, notes and UEVs, with formulas">Export to Excel</button>
+    <span class="sep"></span>
+    <button data-act="undo" aria-label="Undo" title="Undo (Ctrl+Z)">↶</button>
+    <button data-act="redo" aria-label="Redo" title="Redo (Ctrl+Y)">↷</button>
+    <span class="sep"></span>
+    <button data-act="help">Help</button>
+  </div>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+</header>
+<div class="tabs" role="tablist" id="tabs"></div>
+<div class="strip" id="strip" aria-live="polite"></div>
+<main id="page" class="page"></main>
+<div class="hint" id="toast" role="status"></div>
+<datalist id="lives"></datalist>
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head"><h2 id="modalTitle"></h2><button class="modal-x" data-act="close" aria-label="Close">×</button></div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+<script src="js/expr.js"></script>
+<script src="js/uev_library.js"></script>
+<script src="js/accounting_data.js"></script>
+<script src="js/accounting_engine.js"></script>
+<script src="js/accounting_models.js"></script>
+<script src="js/xlsx_min.js"></script>
+<script src="js/accounting_export.js"></script>
+<script src="js/accounting_app.js"></script>
+</body>
+</html>
